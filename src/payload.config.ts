@@ -15,6 +15,10 @@ import { buildConfig } from 'payload'
 import { fileURLToPath } from 'url'
 
 import { Categories } from '@/collections/Categories'
+import { AuditLogs } from '@/collections/Commerce/AuditLogs'
+import { CustomerProfiles } from '@/collections/Commerce/CustomerProfiles'
+import { Exports } from '@/collections/Commerce/Exports'
+import { TaxDecisions } from '@/collections/Commerce/TaxDecisions'
 import { Media } from '@/collections/Media'
 import { Pages } from '@/collections/Pages'
 import { Users } from '@/collections/Users'
@@ -37,11 +41,12 @@ export default buildConfig({
     },
     user: Users.slug,
   },
-  collections: [Users, Pages, Categories, Media],
+  collections: [Users, CustomerProfiles, TaxDecisions, AuditLogs, Exports, Pages, Categories, Media],
   db: sqliteAdapter({
     client: {
       url: process.env.DATABASE_URL || '',
     },
+    push: process.env.PAYLOAD_DB_PUSH === 'true',
   }),
   editor: lexicalEditor({
     features: () => {

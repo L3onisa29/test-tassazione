@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { headers as getHeaders } from 'next/headers.js'
 import configPromise from '@payload-config'
 import { AccountForm } from '@/components/forms/AccountForm'
+import { CustomerProfileForm } from '@/components/forms/CustomerProfileForm'
 import { Order } from '@/payload-types'
 import { OrderItem } from '@/components/OrderItem'
 import { getPayload } from 'payload'
@@ -51,6 +52,11 @@ export default async function AccountPage() {
       <div className="border p-8 rounded-lg bg-primary-foreground">
         <h1 className="text-3xl font-medium mb-8">Account settings</h1>
         <AccountForm />
+      </div>
+
+      <div className="border p-8 rounded-lg bg-primary-foreground">
+        <h2 className="text-3xl font-medium mb-8">Profilo fiscale</h2>
+        <CustomerProfileForm />
       </div>
 
       <div className=" border p-8 rounded-lg bg-primary-foreground">

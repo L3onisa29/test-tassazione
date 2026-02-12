@@ -20,12 +20,20 @@ type Props = {
   heading?: string
   description?: string
   setSubmit?: React.Dispatch<React.SetStateAction<() => void | Promise<void>>>
+  /** Testo del pulsante che apre il modal di selezione */
+  triggerText?: string
+  /** Se true, mostra solo il pulsante senza heading/description */
+  compact?: boolean
+  disabled?: boolean
 }
 
 export const CheckoutAddresses: React.FC<Props> = ({
   setAddress,
   heading = 'Addresses',
   description = 'Please select or add your shipping and billing addresses.',
+  triggerText = 'Select an address',
+  compact = false,
+  disabled = false,
 }) => {
   const { addresses } = useAddresses()
 
@@ -39,18 +47,28 @@ export const CheckoutAddresses: React.FC<Props> = ({
     )
   }
 
+  const modal = (
+    <AddressesModal setAddress={setAddress} triggerText={triggerText} disabled={disabled} />
+  )
+
+  if (compact) {
+    return modal
+  }
+
   return (
     <div className="flex flex-col gap-8">
       <div>
         <h3 className="text-xl font-medium mb-2">{heading}</h3>
         <p className="text-muted-foreground">{description}</p>
       </div>
-      <AddressesModal setAddress={setAddress} />
+      {modal}
     </div>
   )
 }
 
-const AddressesModal: React.FC<Props> = ({ setAddress }) => {
+const AddressesModal: React.FC<
+  Pick<Props, 'setAddress'> & { triggerText?: string; disabled?: boolean }
+> = ({ setAddress, triggerText = 'Select an address', disabled = false }) => {
   const [open, setOpen] = useState(false)
   const handleOpenChange = (state: boolean) => {
     setOpen(state)
@@ -68,7 +86,9 @@ const AddressesModal: React.FC<Props> = ({ setAddress }) => {
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
-        <Button variant={'outline'}>{'Select an address'}</Button>
+        <Button variant={'outline'} disabled={disabled}>
+          {triggerText}
+        </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>

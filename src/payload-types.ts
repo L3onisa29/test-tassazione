@@ -73,6 +73,10 @@ export interface Config {
   blocks: {};
   collections: {
     users: User;
+    'customer-profiles': CustomerProfile;
+    'tax-decisions': TaxDecision;
+    'audit-logs': AuditLog;
+    exports: Export;
     pages: Page;
     categories: Category;
     media: Media;
@@ -96,6 +100,7 @@ export interface Config {
       orders: 'orders';
       cart: 'carts';
       addresses: 'addresses';
+      customerProfile: 'customer-profiles';
     };
     variantTypes: {
       options: 'variantOptions';
@@ -106,6 +111,10 @@ export interface Config {
   };
   collectionsSelect: {
     users: UsersSelect<false> | UsersSelect<true>;
+    'customer-profiles': CustomerProfilesSelect<false> | CustomerProfilesSelect<true>;
+    'tax-decisions': TaxDecisionsSelect<false> | TaxDecisionsSelect<true>;
+    'audit-logs': AuditLogsSelect<false> | AuditLogsSelect<true>;
+    exports: ExportsSelect<false> | ExportsSelect<true>;
     pages: PagesSelect<false> | PagesSelect<true>;
     categories: CategoriesSelect<false> | CategoriesSelect<true>;
     media: MediaSelect<false> | MediaSelect<true>;
@@ -200,6 +209,11 @@ export interface User {
     hasNextPage?: boolean;
     totalDocs?: number;
   };
+  customerProfile?: {
+    docs?: (number | CustomerProfile)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
   updatedAt: string;
   createdAt: string;
   email: string;
@@ -245,13 +259,49 @@ export interface Order {
     postalCode?: string | null;
     country?: string | null;
     phone?: string | null;
+    isDeliverable?: boolean | null;
+    validationProvider?: string | null;
+    validationTimestamp?: string | null;
+    validationConfidence?: ('high' | 'medium' | 'low') | null;
   };
   customer?: (number | null) | User;
   customerEmail?: string | null;
   transactions?: (number | Transaction)[] | null;
   status?: OrderStatus;
   amount?: number | null;
-  currency?: 'USD' | null;
+  currency?: ('USD' | 'EUR') | null;
+  paymentStatus?: ('requires_payment' | 'paid' | 'failed' | 'pending_bank_transfer') | null;
+  paymentMethodLabel?: ('stripe_card' | 'bank_transfer') | null;
+  taxDecision?: (number | null) | TaxDecision;
+  taxContext?: {
+    customerType?: ('B2B' | 'B2C') | null;
+    customerCountry?: string | null;
+    shippingCountry?: string | null;
+    vatValidationStatus?: ('valid' | 'invalid' | 'not_checked' | 'error') | null;
+    vatRate?: number | null;
+    reasonCode?: string | null;
+    subtotalGross?: number | null;
+    subtotalNet?: number | null;
+    shippingGross?: number | null;
+    shippingNet?: number | null;
+    taxAmount?: number | null;
+    total?: number | null;
+  };
+  fiscalSnapshot?: {
+    customerType?: ('B2B' | 'B2C') | null;
+    vatValidationStatus?: ('valid' | 'invalid' | 'not_checked' | 'error') | null;
+    customerCountry?: string | null;
+    shippingCountry?: string | null;
+    vatNumber?: string | null;
+    fiscalCode?: string | null;
+    pec?: string | null;
+    sdiCode?: string | null;
+  };
+  manualTaxOverride?: {
+    enabled?: boolean | null;
+    vatRate?: number | null;
+    reason?: string | null;
+  };
   updatedAt: string;
   createdAt: string;
 }
@@ -295,6 +345,12 @@ export interface Product {
   };
   priceInUSDEnabled?: boolean | null;
   priceInUSD?: number | null;
+  priceInEUREnabled?: boolean | null;
+  priceInEUR?: number | null;
+  /**
+   * Se spuntato, il prezzo è netto e l'IVA verrà aggiunta al checkout. Di default il prezzo è IVA inclusa.
+   */
+  priceExcludesVat?: boolean | null;
   relatedProducts?: (number | Product)[] | null;
   meta?: {
     title?: string | null;
@@ -885,6 +941,12 @@ export interface Variant {
   inventory?: number | null;
   priceInUSDEnabled?: boolean | null;
   priceInUSD?: number | null;
+  priceInEUREnabled?: boolean | null;
+  priceInEUR?: number | null;
+  /**
+   * Se spuntato, il prezzo è netto e l'IVA verrà aggiunta al checkout. Di default il prezzo è IVA inclusa.
+   */
+  priceExcludesVat?: boolean | null;
   updatedAt: string;
   createdAt: string;
   deletedAt?: string | null;
@@ -904,10 +966,13 @@ export interface Transaction {
         id?: string | null;
       }[]
     | null;
-  paymentMethod?: 'stripe' | null;
+  paymentMethod?: ('stripe' | 'bank_transfer') | null;
   stripe?: {
     customerID?: string | null;
     paymentIntentID?: string | null;
+  };
+  bankTransfer?: {
+    reference?: string | null;
   };
   billingAddress?: {
     title?: string | null;
@@ -921,6 +986,10 @@ export interface Transaction {
     postalCode?: string | null;
     country?: string | null;
     phone?: string | null;
+    isDeliverable?: boolean | null;
+    validationProvider?: string | null;
+    validationTimestamp?: string | null;
+    validationConfidence?: ('high' | 'medium' | 'low') | null;
   };
   status: 'pending' | 'succeeded' | 'failed' | 'cancelled' | 'expired' | 'refunded';
   customer?: (number | null) | User;
@@ -928,7 +997,23 @@ export interface Transaction {
   order?: (number | null) | Order;
   cart?: (number | null) | Cart;
   amount?: number | null;
-  currency?: 'USD' | null;
+  currency?: ('USD' | 'EUR') | null;
+  paymentStatus?: ('requires_payment' | 'paid' | 'failed' | 'pending_bank_transfer') | null;
+  taxDecision?: (number | null) | TaxDecision;
+  taxContext?: {
+    customerType?: ('B2B' | 'B2C') | null;
+    customerCountry?: string | null;
+    shippingCountry?: string | null;
+    vatValidationStatus?: ('valid' | 'invalid' | 'not_checked' | 'error') | null;
+    vatRate?: number | null;
+    reasonCode?: string | null;
+    subtotalGross?: number | null;
+    subtotalNet?: number | null;
+    shippingGross?: number | null;
+    shippingNet?: number | null;
+    taxAmount?: number | null;
+    total?: number | null;
+  };
   updatedAt: string;
   createdAt: string;
 }
@@ -951,7 +1036,60 @@ export interface Cart {
   purchasedAt?: string | null;
   status?: ('active' | 'purchased' | 'abandoned') | null;
   subtotal?: number | null;
-  currency?: 'USD' | null;
+  currency?: ('USD' | 'EUR') | null;
+  subtotalNet?: number | null;
+  subtotalGross?: number | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "tax-decisions".
+ */
+export interface TaxDecision {
+  id: number;
+  customerProfile?: (number | null) | CustomerProfile;
+  customerType: 'B2B' | 'B2C';
+  resolvedCustomerType?: ('B2B' | 'B2C') | null;
+  customerCountry: string;
+  shippingCountry: string;
+  vatValidationStatus?: ('valid' | 'invalid' | 'not_checked' | 'error') | null;
+  isVatExempt?: boolean | null;
+  vatRate: number;
+  reasonCode: string;
+  decisionVersion: string;
+  subtotalGross?: number | null;
+  subtotalNet?: number | null;
+  shippingGross?: number | null;
+  shippingNet?: number | null;
+  taxAmount?: number | null;
+  total?: number | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "customer-profiles".
+ */
+export interface CustomerProfile {
+  id: number;
+  user: number | User;
+  customerType: 'B2B' | 'B2C';
+  legalName?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  /**
+   * ISO 3166-1 alpha-2 (e.g. IT, FR, DE).
+   */
+  countryCode: string;
+  vatNumber?: string | null;
+  vatValidationStatus?: ('valid' | 'invalid' | 'not_checked' | 'error') | null;
+  vatCheckedAt?: string | null;
+  vatValidationSource?: string | null;
+  fiscalCode?: string | null;
+  pec?: string | null;
+  sdiCode?: string | null;
+  classificationSource?: ('auto' | 'manual_override') | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -1013,6 +1151,74 @@ export interface Address {
     | 'SE'
     | 'CH';
   phone?: string | null;
+  isDeliverable?: boolean | null;
+  validationProvider?: string | null;
+  validationTimestamp?: string | null;
+  validationConfidence?: ('high' | 'medium' | 'low') | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "audit-logs".
+ */
+export interface AuditLog {
+  id: number;
+  entityType: string;
+  entityID: string;
+  action: string;
+  actor?: (number | null) | User;
+  reason?: string | null;
+  before?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  after?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  metadata?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "exports".
+ */
+export interface Export {
+  id: number;
+  type: 'CSV_ERP';
+  fromDate?: string | null;
+  toDate?: string | null;
+  statuses?:
+    | {
+        status?: string | null;
+        id?: string | null;
+      }[]
+    | null;
+  rowsCount: number;
+  checksum: string;
+  filePath: string;
+  generatedBy: number | User;
+  generatedAt: string;
   updatedAt: string;
   createdAt: string;
 }
@@ -1060,6 +1266,22 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'customer-profiles';
+        value: number | CustomerProfile;
+      } | null)
+    | ({
+        relationTo: 'tax-decisions';
+        value: number | TaxDecision;
+      } | null)
+    | ({
+        relationTo: 'audit-logs';
+        value: number | AuditLog;
+      } | null)
+    | ({
+        relationTo: 'exports';
+        value: number | Export;
       } | null)
     | ({
         relationTo: 'pages';
@@ -1165,6 +1387,7 @@ export interface UsersSelect<T extends boolean = true> {
   orders?: T;
   cart?: T;
   addresses?: T;
+  customerProfile?: T;
   updatedAt?: T;
   createdAt?: T;
   email?: T;
@@ -1181,6 +1404,90 @@ export interface UsersSelect<T extends boolean = true> {
         createdAt?: T;
         expiresAt?: T;
       };
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "customer-profiles_select".
+ */
+export interface CustomerProfilesSelect<T extends boolean = true> {
+  user?: T;
+  customerType?: T;
+  legalName?: T;
+  firstName?: T;
+  lastName?: T;
+  countryCode?: T;
+  vatNumber?: T;
+  vatValidationStatus?: T;
+  vatCheckedAt?: T;
+  vatValidationSource?: T;
+  fiscalCode?: T;
+  pec?: T;
+  sdiCode?: T;
+  classificationSource?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "tax-decisions_select".
+ */
+export interface TaxDecisionsSelect<T extends boolean = true> {
+  customerProfile?: T;
+  customerType?: T;
+  resolvedCustomerType?: T;
+  customerCountry?: T;
+  shippingCountry?: T;
+  vatValidationStatus?: T;
+  isVatExempt?: T;
+  vatRate?: T;
+  reasonCode?: T;
+  decisionVersion?: T;
+  subtotalGross?: T;
+  subtotalNet?: T;
+  shippingGross?: T;
+  shippingNet?: T;
+  taxAmount?: T;
+  total?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "audit-logs_select".
+ */
+export interface AuditLogsSelect<T extends boolean = true> {
+  entityType?: T;
+  entityID?: T;
+  action?: T;
+  actor?: T;
+  reason?: T;
+  before?: T;
+  after?: T;
+  metadata?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "exports_select".
+ */
+export interface ExportsSelect<T extends boolean = true> {
+  type?: T;
+  fromDate?: T;
+  toDate?: T;
+  statuses?:
+    | T
+    | {
+        status?: T;
+        id?: T;
+      };
+  rowsCount?: T;
+  checksum?: T;
+  filePath?: T;
+  generatedBy?: T;
+  generatedAt?: T;
+  updatedAt?: T;
+  createdAt?: T;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
@@ -1550,6 +1857,10 @@ export interface AddressesSelect<T extends boolean = true> {
   postalCode?: T;
   country?: T;
   phone?: T;
+  isDeliverable?: T;
+  validationProvider?: T;
+  validationTimestamp?: T;
+  validationConfidence?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -1564,6 +1875,9 @@ export interface VariantsSelect<T extends boolean = true> {
   inventory?: T;
   priceInUSDEnabled?: T;
   priceInUSD?: T;
+  priceInEUREnabled?: T;
+  priceInEUR?: T;
+  priceExcludesVat?: T;
   updatedAt?: T;
   createdAt?: T;
   deletedAt?: T;
@@ -1621,6 +1935,9 @@ export interface ProductsSelect<T extends boolean = true> {
   variants?: T;
   priceInUSDEnabled?: T;
   priceInUSD?: T;
+  priceInEUREnabled?: T;
+  priceInEUR?: T;
+  priceExcludesVat?: T;
   relatedProducts?: T;
   meta?:
     | T
@@ -1656,6 +1973,8 @@ export interface CartsSelect<T extends boolean = true> {
   status?: T;
   subtotal?: T;
   currency?: T;
+  subtotalNet?: T;
+  subtotalGross?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -1686,6 +2005,10 @@ export interface OrdersSelect<T extends boolean = true> {
         postalCode?: T;
         country?: T;
         phone?: T;
+        isDeliverable?: T;
+        validationProvider?: T;
+        validationTimestamp?: T;
+        validationConfidence?: T;
       };
   customer?: T;
   customerEmail?: T;
@@ -1693,6 +2016,44 @@ export interface OrdersSelect<T extends boolean = true> {
   status?: T;
   amount?: T;
   currency?: T;
+  paymentStatus?: T;
+  paymentMethodLabel?: T;
+  taxDecision?: T;
+  taxContext?:
+    | T
+    | {
+        customerType?: T;
+        customerCountry?: T;
+        shippingCountry?: T;
+        vatValidationStatus?: T;
+        vatRate?: T;
+        reasonCode?: T;
+        subtotalGross?: T;
+        subtotalNet?: T;
+        shippingGross?: T;
+        shippingNet?: T;
+        taxAmount?: T;
+        total?: T;
+      };
+  fiscalSnapshot?:
+    | T
+    | {
+        customerType?: T;
+        vatValidationStatus?: T;
+        customerCountry?: T;
+        shippingCountry?: T;
+        vatNumber?: T;
+        fiscalCode?: T;
+        pec?: T;
+        sdiCode?: T;
+      };
+  manualTaxOverride?:
+    | T
+    | {
+        enabled?: T;
+        vatRate?: T;
+        reason?: T;
+      };
   updatedAt?: T;
   createdAt?: T;
 }
@@ -1716,6 +2077,11 @@ export interface TransactionsSelect<T extends boolean = true> {
         customerID?: T;
         paymentIntentID?: T;
       };
+  bankTransfer?:
+    | T
+    | {
+        reference?: T;
+      };
   billingAddress?:
     | T
     | {
@@ -1730,6 +2096,10 @@ export interface TransactionsSelect<T extends boolean = true> {
         postalCode?: T;
         country?: T;
         phone?: T;
+        isDeliverable?: T;
+        validationProvider?: T;
+        validationTimestamp?: T;
+        validationConfidence?: T;
       };
   status?: T;
   customer?: T;
@@ -1738,6 +2108,24 @@ export interface TransactionsSelect<T extends boolean = true> {
   cart?: T;
   amount?: T;
   currency?: T;
+  paymentStatus?: T;
+  taxDecision?: T;
+  taxContext?:
+    | T
+    | {
+        customerType?: T;
+        customerCountry?: T;
+        shippingCountry?: T;
+        vatValidationStatus?: T;
+        vatRate?: T;
+        reasonCode?: T;
+        subtotalGross?: T;
+        subtotalNet?: T;
+        shippingGross?: T;
+        shippingNet?: T;
+        taxAmount?: T;
+        total?: T;
+      };
   updatedAt?: T;
   createdAt?: T;
 }

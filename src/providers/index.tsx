@@ -6,6 +6,7 @@ import React from 'react'
 import { HeaderThemeProvider } from './HeaderTheme'
 import { ThemeProvider } from './Theme'
 import { SonnerProvider } from '@/providers/Sonner'
+import { bankTransferAdapterClient } from '@/payments/bankTransferAdapter'
 
 export const Providers: React.FC<{
   children: React.ReactNode
@@ -17,6 +18,23 @@ export const Providers: React.FC<{
           <SonnerProvider />
           <EcommerceProvider
             enableVariants={true}
+            currenciesConfig={{
+              defaultCurrency: 'EUR',
+              supportedCurrencies: [
+                {
+                  code: 'USD',
+                  decimals: 2,
+                  label: 'US Dollar',
+                  symbol: '$',
+                },
+                {
+                  code: 'EUR',
+                  decimals: 2,
+                  label: 'Euro',
+                  symbol: '€',
+                },
+              ],
+            }}
             api={{
               cartsFetchQuery: {
                 depth: 2,
@@ -38,6 +56,7 @@ export const Providers: React.FC<{
               stripeAdapterClient({
                 publishableKey: process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || '',
               }),
+              bankTransferAdapterClient(),
             ]}
           >
             {children}

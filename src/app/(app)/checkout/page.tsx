@@ -4,8 +4,20 @@ import { mergeOpenGraph } from '@/utilities/mergeOpenGraph'
 import React, { Fragment } from 'react'
 
 import { CheckoutPage } from '@/components/checkout/CheckoutPage'
+import configPromise from '@payload-config'
+import { headers as getHeaders } from 'next/headers'
+import { getPayload } from 'payload'
+import { redirect } from 'next/navigation'
 
-export default function Checkout() {
+export default async function Checkout() {
+  const payload = await getPayload({ config: configPromise })
+  const headers = await getHeaders()
+  const { user } = await payload.auth({ headers })
+
+  if (!user) {
+    redirect('/login?warning=Please%20login%20to%20access%20checkout.')
+  }
+
   return (
     <div className="container min-h-[90vh] flex">
       {!process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY && (

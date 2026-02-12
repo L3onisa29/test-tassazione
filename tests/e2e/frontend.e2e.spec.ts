@@ -183,41 +183,28 @@ test.describe('Frontend', () => {
     await expect(heading).toContainText('Unauthorized')
   })
 
-  test('Guest can create and view order', async ({ page }) => {
+  test('Guest is redirected to login when opening checkout', async ({ page }) => {
     await logoutAndExpectSuccess(page)
     await addToCartAndConfirm(page, {
       productName: 'Test Product',
       productSlug: 'test-product',
     })
 
-    await checkout(page, testPaymentDetails, 'guest@test.com')
-    await expectOrderIsDisplayed(page)
+    await page.goto(`${baseURL}/checkout`)
+    await expect(page).toHaveURL(/\/login\?warning=/)
   })
 
-  test('Guest can view their order using /find-order', async ({ page }) => {
-    await logoutAndExpectSuccess(page)
-    await addToCartAndConfirm(page, {
-      productName: 'Test Product',
-      productSlug: 'test-product',
-    })
-
-    const guestEmail = 'guest@test.com'
-
-    await checkout(page, testPaymentDetails, guestEmail)
-
-    const orderHeader = await page.locator('h1.text-sm.uppercase.font-mono > span').textContent()
-    const orderNumber = orderHeader?.replace(/^Order #/, '').trim()
-
+  test('Guest can still access /find-order page', async ({ page }) => {
     await page.goto(`${baseURL}/find-order`)
     const orderNumberInput = page.locator('input[name="orderID"]')
     const emailInput = page.locator('input[name="email"]')
-    await orderNumberInput.fill(orderNumber || '')
-    await emailInput.fill(guestEmail)
+    await orderNumberInput.fill('1')
+    await emailInput.fill('guest@test.com')
 
     const findOrderButton = page.getByRole('button', { name: 'Find my order' })
     await findOrderButton.click()
 
-    await expect(orderHeader).not.toBeNull()
+    await expect(page).toHaveURL(/\/find-order/)
   })
 
   test('Admins can update and view prices on products', async ({ page }) => {

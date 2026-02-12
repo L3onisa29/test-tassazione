@@ -1,20 +1,27 @@
+import { ecommercePlugin } from '@payloadcms/plugin-ecommerce'
 import { formBuilderPlugin } from '@payloadcms/plugin-form-builder'
 import { seoPlugin } from '@payloadcms/plugin-seo'
-import { Plugin } from 'payload'
 import { GenerateTitle, GenerateURL } from '@payloadcms/plugin-seo/types'
 import { FixedToolbarFeature, HeadingFeature, lexicalEditor } from '@payloadcms/richtext-lexical'
-import { ecommercePlugin } from '@payloadcms/plugin-ecommerce'
+import { Plugin } from 'payload'
 
-import { stripeAdapter } from '@payloadcms/plugin-ecommerce/payments/stripe'
-
-import { Page, Product } from '@/payload-types'
-import { getServerSideURL } from '@/utilities/getURL'
-import { ProductsCollection } from '@/collections/Products'
-import { adminOrPublishedStatus } from '@/access/adminOrPublishedStatus'
 import { adminOnlyFieldAccess } from '@/access/adminOnlyFieldAccess'
+import { adminOrPublishedStatus } from '@/access/adminOrPublishedStatus'
 import { customerOnlyFieldAccess } from '@/access/customerOnlyFieldAccess'
 import { isAdmin } from '@/access/isAdmin'
 import { isDocumentOwner } from '@/access/isDocumentOwner'
+import { cartsCollectionOverride } from '@/collections/Commerce/CartsOverride'
+import {
+  addressFieldsOverride,
+  ordersCollectionOverride,
+  transactionsCollectionOverride,
+} from '@/collections/Commerce/overrides'
+import { variantsCollectionOverride } from '@/collections/Commerce/VariantsOverride'
+import { ProductsCollection } from '@/collections/Products'
+import { Page, Product } from '@/payload-types'
+import { bankTransferAdapter } from '@/payments/bankTransferAdapter'
+import { stripeTaxAdapter } from '@/payments/stripeTaxAdapter'
+import { getServerSideURL } from '@/utilities/getURL'
 
 const generateTitle: GenerateTitle<Product | Page> = ({ doc }) => {
   return doc?.title ? `${doc.title} | Payload Ecommerce Template` : 'Payload Ecommerce Template'
@@ -76,17 +83,50 @@ export const plugins: Plugin[] = [
     customers: {
       slug: 'users',
     },
+    carts: {
+      allowGuestCarts: false,
+      cartsCollectionOverride,
+    },
+    currencies: {
+      defaultCurrency: 'EUR',
+      supportedCurrencies: [
+        {
+          code: 'USD',
+          decimals: 2,
+          label: 'US Dollar',
+          symbol: '$',
+        },
+        {
+          code: 'EUR',
+          decimals: 2,
+          label: 'Euro',
+          symbol: '€',
+        },
+      ],
+    },
+    addresses: {
+      addressFields: addressFieldsOverride,
+    },
+    orders: {
+      ordersCollectionOverride,
+    },
+    transactions: {
+      transactionsCollectionOverride,
+    },
     payments: {
       paymentMethods: [
-        stripeAdapter({
+        stripeTaxAdapter({
           secretKey: process.env.STRIPE_SECRET_KEY!,
-          publishableKey: process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY!,
           webhookSecret: process.env.STRIPE_WEBHOOKS_SIGNING_SECRET!,
         }),
+        bankTransferAdapter(),
       ],
     },
     products: {
       productsCollectionOverride: ProductsCollection,
+      variants: {
+        variantsCollectionOverride,
+      },
     },
   }),
 ]

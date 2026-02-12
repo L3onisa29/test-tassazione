@@ -7,6 +7,7 @@ import { adminOrSelf } from '@/access/adminOrSelf'
 import { checkRole } from '@/access/utilities'
 
 import { ensureFirstUserIsAdmin } from './hooks/ensureFirstUserIsAdmin'
+import { createCustomerProfile } from './hooks/createCustomerProfile'
 
 export const Users: CollectionConfig = {
   slug: 'users',
@@ -24,6 +25,9 @@ export const Users: CollectionConfig = {
   },
   auth: {
     tokenExpiration: 1209600,
+  },
+  hooks: {
+    afterChange: [createCustomerProfile],
   },
   fields: [
     {
@@ -82,6 +86,22 @@ export const Users: CollectionConfig = {
       admin: {
         allowCreate: false,
         defaultColumns: ['id'],
+      },
+    },
+    {
+      name: 'customerProfile',
+      type: 'join',
+      collection: 'customer-profiles',
+      on: 'user',
+      admin: {
+        allowCreate: false,
+        defaultColumns: [
+          'customerType',
+          'countryCode',
+          'vatNumber',
+          'vatValidationStatus',
+          'updatedAt',
+        ],
       },
     },
   ],

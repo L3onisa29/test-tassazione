@@ -2,11 +2,11 @@
 
 import { Message } from '@/components/Message'
 import { Button } from '@/components/ui/button'
+import { Address } from '@/payload-types'
+import { useCart, usePayments } from '@payloadcms/plugin-ecommerce/client/react'
 import { PaymentElement, useElements, useStripe } from '@stripe/react-stripe-js'
 import { useRouter } from 'next/navigation'
-import React, { useCallback, FormEvent } from 'react'
-import { useCart, usePayments } from '@payloadcms/plugin-ecommerce/client/react'
-import { Address } from '@/payload-types'
+import React, { FormEvent, useCallback } from 'react'
 
 type Props = {
   customerEmail?: string
@@ -24,6 +24,7 @@ export const CheckoutForm: React.FC<Props> = ({
   const elements = useElements()
   const [error, setError] = React.useState<null | string>(null)
   const [isLoading, setIsLoading] = React.useState(false)
+  const [isPaymentElementReady, setPaymentElementReady] = React.useState(false)
   const router = useRouter()
   const { clearCart } = useCart()
   const { confirmOrder } = usePayments()
@@ -36,6 +37,22 @@ export const CheckoutForm: React.FC<Props> = ({
 
       if (stripe && elements) {
         try {
+          const paymentElement = elements.getElement('payment')
+          if (!paymentElement) {
+            setError('Il modulo di pagamento non è ancora caricato. Attendi qualche secondo e riprova.')
+            setIsLoading(false)
+            setProcessingPayment(false)
+            return
+          }
+
+          const { error: submitError } = await elements.submit()
+          if (submitError) {
+            setError(submitError.message ?? 'Validation failed')
+            setIsLoading(false)
+            setProcessingPayment(false)
+            return
+          }
+
           const returnUrl = `${process.env.NEXT_PUBLIC_SERVER_URL}/checkout/confirm-order${customerEmail ? `?email=${customerEmail}` : ''}`
 
           const { error: stripeError, paymentIntent } = await stripe.confirmPayment({
@@ -123,9 +140,13 @@ export const CheckoutForm: React.FC<Props> = ({
   return (
     <form onSubmit={handleSubmit}>
       {error && <Message error={error} />}
-      <PaymentElement />
+      <PaymentElement onReady={() => setPaymentElementReady(true)} />
       <div className="mt-8 flex gap-4">
-        <Button disabled={!stripe || isLoading} type="submit" variant="default">
+        <Button
+          disabled={!stripe || !isPaymentElementReady || isLoading}
+          type="submit"
+          variant="default"
+        >
           {isLoading ? 'Loading...' : 'Pay now'}
         </Button>
       </div>
