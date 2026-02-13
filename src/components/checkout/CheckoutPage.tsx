@@ -3,75 +3,294 @@
 import { Media } from '@/components/Media'
 import { Message } from '@/components/Message'
 import { Price } from '@/components/Price'
+import { CheckoutForm } from '@/components/forms/CheckoutForm'
+import { LoadingSpinner } from '@/components/LoadingSpinner'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { cssVariables } from '@/cssVariables'
+import type { Address } from '@/payload-types'
 import { useAuth } from '@/providers/Auth'
 import { useTheme } from '@/providers/Theme'
+import { getClientSideURL } from '@/utilities/getURL'
+import { useCart, usePayments } from '@payloadcms/plugin-ecommerce/client/react'
 import { Elements } from '@stripe/react-stripe-js'
 import { loadStripe } from '@stripe/stripe-js'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
-
-import { cssVariables } from '@/cssVariables'
-import { CheckoutForm } from '@/components/forms/CheckoutForm'
-import { useAddresses, useCart, usePayments } from '@payloadcms/plugin-ecommerce/client/react'
-import { CheckoutAddresses } from '@/components/checkout/CheckoutAddresses'
-import { CreateAddressModal } from '@/components/addresses/CreateAddressModal'
-import { Address } from '@/payload-types'
-import { Checkbox } from '@/components/ui/checkbox'
-import { AddressItem } from '@/components/addresses/AddressItem'
 import { toast } from 'sonner'
-import { LoadingSpinner } from '@/components/LoadingSpinner'
 
 const apiKey = `${process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY}`
 const stripe = loadStripe(apiKey)
 
 type TaxQuote = {
-  vatRate: number
-  taxAmount: number
   total: number
-  reasonCode: string
-  vatValidationStatus?: string
-  isB2BBlocked?: boolean
 }
 
-type CustomerProfile = {
+type BillingProfileMainOffice = {
+  addressLine1?: string | null
+  addressLine2?: string | null
+  city?: string | null
+  state?: string | null
+  postalCode?: string | null
+  country?: string | null
+}
+
+type CustomerProfileDoc = {
   id: number
+  legalName?: string | null
   customerType?: 'B2B' | 'B2C' | null
+  billingProfile?: {
+    legalName?: string | null
+    companyOffices?: {
+      main?: BillingProfileMainOffice | null
+    } | null
+  } | null
+}
+
+type AddressDoc = Partial<Address> & {
+  id: number
+  isDefault?: boolean | null
+}
+
+type AddressFieldKey =
+  | 'firstName'
+  | 'lastName'
+  | 'company'
+  | 'addressLine1'
+  | 'addressLine2'
+  | 'city'
+  | 'state'
+  | 'postalCode'
+  | 'country'
+  | 'phone'
+
+const normalizeCountryCode = (value?: string | null): string => (value || '').trim().toUpperCase()
+
+const toNullableText = (value?: string | null): string | undefined => {
+  const normalized = (value || '').trim()
+  return normalized || undefined
+}
+
+const buildOrganizationAddress = (profile?: CustomerProfileDoc | null): Partial<Address> | undefined => {
+  if (!profile) return undefined
+
+  const mainOffice = profile.billingProfile?.companyOffices?.main
+  const companyName = toNullableText(profile.billingProfile?.legalName || profile.legalName)
+  const addressLine1 = toNullableText(mainOffice?.addressLine1)
+  const addressLine2 = toNullableText(mainOffice?.addressLine2)
+  const city = toNullableText(mainOffice?.city)
+  const state = toNullableText(mainOffice?.state)
+  const postalCode = toNullableText(mainOffice?.postalCode)
+  const country = normalizeCountryCode(mainOffice?.country)
+
+  if (!mainOffice && !companyName) return undefined
+
+  return {
+    firstName: companyName,
+    addressLine1,
+    addressLine2,
+    city,
+    state,
+    postalCode,
+    country: (country || undefined) as Address['country'] | undefined,
+  }
+}
+
+const getAddressFromDoc = (doc?: Partial<Address> | null): Partial<Address> => {
+  if (!doc) return {}
+
+  return {
+    title: doc.title,
+    firstName: doc.firstName,
+    lastName: doc.lastName,
+    company: doc.company,
+    addressLine1: doc.addressLine1,
+    addressLine2: doc.addressLine2,
+    city: doc.city,
+    state: doc.state,
+    postalCode: doc.postalCode,
+    country: (normalizeCountryCode(doc.country) || undefined) as Address['country'] | undefined,
+    phone: doc.phone,
+  }
+}
+
+const sanitizeAddressForCheckout = (address: Partial<Address>): Partial<Address> => {
+  return {
+    ...address,
+    country: (normalizeCountryCode(address.country) || undefined) as Address['country'] | undefined,
+  }
+}
+
+const isAddressComplete = (address?: Partial<Address>): boolean => {
+  if (!address) return false
+
+  return Boolean(
+    toNullableText(address.addressLine1) &&
+      toNullableText(address.city) &&
+      toNullableText(address.postalCode) &&
+      normalizeCountryCode(address.country),
+  )
+}
+
+const isValidEmail = (email: string): boolean => /.+@.+\..+/.test((email || '').trim())
+
+const parsePaymentError = (error: Error): { cause?: { code?: string } } | null => {
+  try {
+    return JSON.parse(error.message) as { cause?: { code?: string } }
+  } catch {
+    return null
+  }
+}
+
+type AddressFieldsProps = {
+  address: Partial<Address>
+  disabled?: boolean
+  heading: string
+  onChange: (field: AddressFieldKey, value: string) => void
+}
+
+const AddressFields: React.FC<AddressFieldsProps> = ({ address, disabled = false, heading, onChange }) => {
+  return (
+    <div className="rounded-lg border p-4">
+      <h3 className="font-medium text-lg mb-4">{heading}</h3>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="space-y-2">
+          <Label htmlFor={`${heading}-firstName`}>First name</Label>
+          <Input
+            id={`${heading}-firstName`}
+            disabled={disabled}
+            value={address.firstName || ''}
+            onChange={(event) => onChange('firstName', event.target.value)}
+          />
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor={`${heading}-lastName`}>Last name</Label>
+          <Input
+            id={`${heading}-lastName`}
+            disabled={disabled}
+            value={address.lastName || ''}
+            onChange={(event) => onChange('lastName', event.target.value)}
+          />
+        </div>
+
+        <div className="space-y-2 md:col-span-2">
+          <Label htmlFor={`${heading}-company`}>Company</Label>
+          <Input
+            id={`${heading}-company`}
+            disabled={disabled}
+            value={address.company || ''}
+            onChange={(event) => onChange('company', event.target.value)}
+          />
+        </div>
+
+        <div className="space-y-2 md:col-span-2">
+          <Label htmlFor={`${heading}-addressLine1`}>Address line 1 *</Label>
+          <Input
+            id={`${heading}-addressLine1`}
+            disabled={disabled}
+            value={address.addressLine1 || ''}
+            onChange={(event) => onChange('addressLine1', event.target.value)}
+          />
+        </div>
+
+        <div className="space-y-2 md:col-span-2">
+          <Label htmlFor={`${heading}-addressLine2`}>Address line 2</Label>
+          <Input
+            id={`${heading}-addressLine2`}
+            disabled={disabled}
+            value={address.addressLine2 || ''}
+            onChange={(event) => onChange('addressLine2', event.target.value)}
+          />
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor={`${heading}-city`}>City *</Label>
+          <Input
+            id={`${heading}-city`}
+            disabled={disabled}
+            value={address.city || ''}
+            onChange={(event) => onChange('city', event.target.value)}
+          />
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor={`${heading}-state`}>State</Label>
+          <Input
+            id={`${heading}-state`}
+            disabled={disabled}
+            value={address.state || ''}
+            onChange={(event) => onChange('state', event.target.value)}
+          />
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor={`${heading}-postalCode`}>Postal code *</Label>
+          <Input
+            id={`${heading}-postalCode`}
+            disabled={disabled}
+            value={address.postalCode || ''}
+            onChange={(event) => onChange('postalCode', event.target.value)}
+          />
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor={`${heading}-country`}>Country (ISO-2) *</Label>
+          <Input
+            id={`${heading}-country`}
+            disabled={disabled}
+            value={address.country || ''}
+            onChange={(event) => onChange('country', normalizeCountryCode(event.target.value))}
+          />
+        </div>
+
+        <div className="space-y-2 md:col-span-2">
+          <Label htmlFor={`${heading}-phone`}>Phone</Label>
+          <Input
+            id={`${heading}-phone`}
+            disabled={disabled}
+            value={address.phone || ''}
+            onChange={(event) => onChange('phone', event.target.value)}
+          />
+        </div>
+      </div>
+    </div>
+  )
 }
 
 export const CheckoutPage: React.FC = () => {
   const { user } = useAuth()
   const router = useRouter()
   const { cart, clearCart } = useCart()
-  const [error, setError] = useState<null | string>(null)
   const { theme } = useTheme()
-  const [paymentData, setPaymentData] = useState<null | Record<string, unknown>>(null)
   const { initiatePayment, confirmOrder } = usePayments()
-  const { addresses } = useAddresses()
-  const [shippingAddress, setShippingAddress] = useState<Partial<Address>>()
-  const [billingAddress, setBillingAddress] = useState<Partial<Address>>()
-  const [billingAddressSameAsShipping, setBillingAddressSameAsShipping] = useState(true)
+
+  const [customerEmail, setCustomerEmail] = useState('')
+  const [billingAddress, setBillingAddress] = useState<Partial<Address>>({})
+  const [shippingAddress, setShippingAddress] = useState<Partial<Address>>({})
+  const [shippingAddressSameAsBilling, setShippingAddressSameAsBilling] = useState(true)
+  const [paymentData, setPaymentData] = useState<null | Record<string, unknown>>(null)
   const [isProcessingPayment, setProcessingPayment] = useState(false)
   const [taxQuote, setTaxQuote] = useState<TaxQuote | null>(null)
-  const [customerProfile, setCustomerProfile] = useState<CustomerProfile | null>(null)
-  const [checkoutCustomerType, setCheckoutCustomerType] = useState<'B2C' | 'B2B' | null>(null)
+  const [error, setError] = useState<null | string>(null)
 
   const cartIsEmpty = !cart || !cart.items || !cart.items.length
 
   const effectiveShippingAddress = useMemo(() => {
-    return billingAddressSameAsShipping ? billingAddress : shippingAddress
-  }, [billingAddressSameAsShipping, billingAddress, shippingAddress])
+    return shippingAddressSameAsBilling ? billingAddress : shippingAddress
+  }, [shippingAddressSameAsBilling, billingAddress, shippingAddress])
 
-  const effectiveCustomerType =
-    checkoutCustomerType ?? customerProfile?.customerType ?? 'B2C'
+  const canGoToPayment = useMemo(() => {
+    return (
+      isValidEmail(customerEmail) &&
+      isAddressComplete(billingAddress) &&
+      isAddressComplete(effectiveShippingAddress)
+    )
+  }, [customerEmail, billingAddress, effectiveShippingAddress])
 
-  const canGoToPayment = Boolean(
-    user &&
-    billingAddress &&
-    effectiveShippingAddress &&
-    !taxQuote?.isB2BBlocked,
-  )
   const stripeClientSecret =
     typeof paymentData?.clientSecret === 'string' ? paymentData.clientSecret : ''
 
@@ -107,45 +326,80 @@ export const CheckoutPage: React.FC = () => {
   )
 
   useEffect(() => {
-    if (!billingAddress && addresses && addresses.length > 0) {
-      const defaultAddress = addresses[0]
-      if (defaultAddress) {
-        setBillingAddress(defaultAddress)
-      }
+    setCustomerEmail(user?.email || '')
+
+    if (!user) {
+      setBillingAddress({})
+      setShippingAddress({})
+      setShippingAddressSameAsBilling(true)
+      return
     }
-  }, [addresses, billingAddress])
 
-  useEffect(() => {
-    if (!user) return
+    let cancelled = false
 
-    const fetchProfile = async () => {
+    const fetchCustomerPrefill = async () => {
       try {
-        const response = await fetch('/api/customer-profiles/me', { credentials: 'include' })
-        if (response.ok) {
-          const json = (await response.json()) as { doc: CustomerProfile | null }
-          if (json.doc) {
-            setCustomerProfile(json.doc)
+        const baseURL = getClientSideURL() || process.env.NEXT_PUBLIC_SERVER_URL || ''
+
+        const [profileResponse, addressesResponse] = await Promise.all([
+          fetch(`${baseURL}/api/customer-profiles/me`, {
+            credentials: 'include',
+          }),
+          fetch(`${baseURL}/api/addresses?depth=0&limit=50`, {
+            credentials: 'include',
+          }),
+        ])
+
+        if (cancelled) return
+
+        if (profileResponse.ok) {
+          const profileJson = (await profileResponse.json()) as { doc: CustomerProfileDoc | null }
+          const profileAddress = buildOrganizationAddress(profileJson.doc)
+          if (profileAddress) {
+            setBillingAddress(profileAddress)
+          }
+        }
+
+        if (addressesResponse.ok) {
+          const addressesJson = (await addressesResponse.json()) as { docs?: AddressDoc[] }
+          const addresses = Array.isArray(addressesJson.docs) ? addressesJson.docs : []
+          const defaultAddress = addresses.find((address) => address?.isDefault) || addresses[0]
+
+          if (defaultAddress) {
+            setShippingAddress(getAddressFromDoc(defaultAddress))
           }
         }
       } catch {
-        setCustomerProfile(null)
+        if (!cancelled) {
+          setBillingAddress((prev) => prev)
+        }
       }
     }
 
-    void fetchProfile()
+    void fetchCustomerPrefill()
+
+    return () => {
+      cancelled = true
+    }
   }, [user])
 
-  useEffect(() => {
-    return () => {
-      setShippingAddress(undefined)
-      setBillingAddress(undefined)
-      setBillingAddressSameAsShipping(true)
-      setTaxQuote(null)
-    }
+  const updateBillingField = useCallback((field: AddressFieldKey, value: string) => {
+    setBillingAddress((current) => ({
+      ...current,
+      [field]: value,
+    }))
+  }, [])
+
+  const updateShippingField = useCallback((field: AddressFieldKey, value: string) => {
+    setShippingAddress((current) => ({
+      ...current,
+      [field]: value,
+    }))
   }, [])
 
   const loadTaxQuote = useCallback(async () => {
-    if (!cart || !billingAddress || !effectiveShippingAddress) {
+    if (!cart || !isAddressComplete(billingAddress) || !isAddressComplete(effectiveShippingAddress)) {
+      setTaxQuote(null)
       return
     }
 
@@ -158,8 +412,6 @@ export const CheckoutPage: React.FC = () => {
         body: JSON.stringify({
           shippingCountry: effectiveShippingAddress.country,
           customerCountry: billingAddress.country,
-          customerProfileId: customerProfile?.id,
-          customerType: effectiveCustomerType,
           ...(typeof (cart as { subtotalNet?: number }).subtotalNet === 'number' &&
           typeof (cart as { subtotalGross?: number }).subtotalGross === 'number'
             ? {
@@ -171,24 +423,23 @@ export const CheckoutPage: React.FC = () => {
       })
 
       if (!response.ok) {
-        throw new Error('Unable to compute tax quote')
+        throw new Error('Unable to compute quote')
       }
 
       const quote = (await response.json()) as TaxQuote
       setTaxQuote(quote)
-    } catch (error) {
+    } catch {
       setTaxQuote(null)
-      setError(error instanceof Error ? error.message : 'Unable to compute tax quote')
     }
-  }, [cart, billingAddress, effectiveShippingAddress, customerProfile?.id, effectiveCustomerType])
+  }, [cart, billingAddress, effectiveShippingAddress])
 
   useEffect(() => {
     void loadTaxQuote()
   }, [loadTaxQuote])
 
   const validateShippingAddress = useCallback(async (): Promise<boolean> => {
-    if (!effectiveShippingAddress) {
-      setError('Please provide a shipping address.')
+    if (!isAddressComplete(effectiveShippingAddress)) {
+      setError('Please provide a valid shipping address.')
       return false
     }
 
@@ -225,8 +476,8 @@ export const CheckoutPage: React.FC = () => {
   }, [effectiveShippingAddress])
 
   const initiateStripePayment = useCallback(async () => {
-    if (!user || !billingAddress || !effectiveShippingAddress) {
-      setError('Please complete billing/shipping details first.')
+    if (!canGoToPayment) {
+      setError('Please complete contact and address details first.')
       return
     }
 
@@ -240,17 +491,17 @@ export const CheckoutPage: React.FC = () => {
     try {
       const data = (await initiatePayment('stripe', {
         additionalData: {
-          customerEmail: user.email,
-          billingAddress,
-          shippingAddress: effectiveShippingAddress,
+          customerEmail,
+          billingAddress: sanitizeAddressForCheckout(billingAddress),
+          shippingAddress: sanitizeAddressForCheckout(effectiveShippingAddress),
         },
       })) as Record<string, unknown>
 
       if (data) {
         setPaymentData(data)
       }
-    } catch (error) {
-      const errorData = error instanceof Error ? JSON.parse(error.message) : {}
+    } catch (paymentError) {
+      const errorData = paymentError instanceof Error ? parsePaymentError(paymentError) : null
       let errorMessage = 'An error occurred while initiating payment.'
 
       if (errorData?.cause?.code === 'OutOfStock') {
@@ -260,11 +511,11 @@ export const CheckoutPage: React.FC = () => {
       setError(errorMessage)
       toast.error(errorMessage)
     }
-  }, [billingAddress, effectiveShippingAddress, initiatePayment, user, validateShippingAddress])
+  }, [billingAddress, canGoToPayment, customerEmail, effectiveShippingAddress, initiatePayment, validateShippingAddress])
 
   const placeBankTransferOrder = useCallback(async () => {
-    if (!user || !billingAddress || !effectiveShippingAddress) {
-      setError('Please complete billing/shipping details first.')
+    if (!canGoToPayment) {
+      setError('Please complete contact and address details first.')
       return
     }
 
@@ -280,9 +531,9 @@ export const CheckoutPage: React.FC = () => {
     try {
       const initiation = (await initiatePayment('bank_transfer', {
         additionalData: {
-          customerEmail: user.email,
-          billingAddress,
-          shippingAddress: effectiveShippingAddress,
+          customerEmail,
+          billingAddress: sanitizeAddressForCheckout(billingAddress),
+          shippingAddress: sanitizeAddressForCheckout(effectiveShippingAddress),
         },
       })) as { transactionID?: number }
 
@@ -293,7 +544,7 @@ export const CheckoutPage: React.FC = () => {
       const confirmation = (await confirmOrder('bank_transfer', {
         additionalData: {
           transactionID: initiation.transactionID,
-          customerEmail: user.email,
+          customerEmail,
         },
       })) as { orderID?: number }
 
@@ -302,13 +553,15 @@ export const CheckoutPage: React.FC = () => {
       }
 
       clearCart()
-      router.push(`/orders/${confirmation.orderID}`)
-    } catch (error) {
-      setError(error instanceof Error ? error.message : 'Unable to create bank transfer order')
+
+      const guestQuery = !user && customerEmail ? `?email=${encodeURIComponent(customerEmail)}` : ''
+      router.push(`/orders/${confirmation.orderID}${guestQuery}`)
+    } catch (bankTransferError) {
+      setError(bankTransferError instanceof Error ? bankTransferError.message : 'Unable to create bank transfer order')
     } finally {
       setProcessingPayment(false)
     }
-  }, [billingAddress, confirmOrder, effectiveShippingAddress, initiatePayment, router, user, validateShippingAddress, clearCart])
+  }, [billingAddress, canGoToPayment, confirmOrder, customerEmail, effectiveShippingAddress, initiatePayment, router, user, validateShippingAddress, clearCart])
 
   if (!stripe) return null
 
@@ -337,176 +590,77 @@ export const CheckoutPage: React.FC = () => {
       <div className="basis-full lg:basis-2/3 flex flex-col gap-8 justify-stretch">
         <h2 className="font-medium text-3xl">Contact</h2>
 
-        <div className="bg-accent dark:bg-card rounded-lg p-4 ">
-          <p>{user?.email}</p>
-          <p>
-            Need another account?{' '}
-            <Link className="underline" href="/logout">
-              Log out
-            </Link>
-          </p>
-        </div>
-
-        <h2 className="font-medium text-3xl">Address</h2>
-
-        {billingAddress ? (
-          <div className="flex flex-col gap-2">
-            <AddressItem
-              actions={
-                <div className="flex flex-col gap-2">
-                  <Button
-                    variant={'outline'}
-                    disabled={Boolean(paymentData)}
-                    onClick={(e) => {
-                      e.preventDefault()
-                      setBillingAddress(undefined)
-                    }}
-                  >
-                    Remove
-                  </Button>
-                  <CheckoutAddresses
-                    setAddress={setBillingAddress}
-                    compact
-                    triggerText="Change address"
-                    disabled={Boolean(paymentData)}
-                  />
-                  <CreateAddressModal
-                    buttonText="Add new address"
-                    disabled={Boolean(paymentData)}
-                    callback={(address) => {
-                      setBillingAddress(address)
-                    }}
-                  />
-                </div>
-              }
-              address={billingAddress}
+        <div className="rounded-lg border p-4 space-y-3">
+          <div className="space-y-2">
+            <Label htmlFor="checkout-email">Email *</Label>
+            <Input
+              id="checkout-email"
+              type="email"
+              value={customerEmail}
+              disabled={Boolean(paymentData)}
+              onChange={(event) => setCustomerEmail(event.target.value)}
+              placeholder="name@example.com"
             />
           </div>
-        ) : (
-          <>
-            <CheckoutAddresses heading="Billing address" setAddress={setBillingAddress} />
-            <CreateAddressModal
-              callback={(address) => {
-                setBillingAddress(address)
-              }}
-            />
-          </>
+
+          {user ? (
+            <p className="text-sm text-muted-foreground">
+              Logged in as <span className="font-medium">{user.email}</span>.{' '}
+              <Link href="/logout" className="underline">
+                Log out
+              </Link>
+            </p>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Already have an account?{' '}
+              <Link href="/login" className="underline">
+                Log in
+              </Link>
+            </p>
+          )}
+        </div>
+
+        <AddressFields
+          heading="Billing address"
+          disabled={Boolean(paymentData)}
+          address={billingAddress}
+          onChange={updateBillingField}
+        />
+
+        {user && (
+          <p className="text-sm text-muted-foreground -mt-4">
+            Billing fields are prefilled from your profile when available.
+          </p>
         )}
 
         <div className="flex gap-4 items-center">
           <Checkbox
-            id="shippingTheSameAsBilling"
-            checked={billingAddressSameAsShipping}
+            id="shippingDifferent"
+            checked={!shippingAddressSameAsBilling}
             disabled={Boolean(paymentData)}
             onCheckedChange={(state) => {
-              setBillingAddressSameAsShipping(state as boolean)
+              setShippingAddressSameAsBilling(!Boolean(state))
             }}
           />
-          <label htmlFor="shippingTheSameAsBilling">Shipping is the same as billing</label>
+          <label htmlFor="shippingDifferent">Use a different shipping address</label>
         </div>
 
-        {!billingAddressSameAsShipping && (
-          <>
-            {shippingAddress ? (
-              <div className="flex flex-col gap-2">
-                <AddressItem
-                  actions={
-                    <div className="flex flex-col gap-2">
-                      <Button
-                        variant={'outline'}
-                        disabled={Boolean(paymentData)}
-                        onClick={(e) => {
-                          e.preventDefault()
-                          setShippingAddress(undefined)
-                        }}
-                      >
-                        Remove
-                      </Button>
-                      <CheckoutAddresses
-                        setAddress={setShippingAddress}
-                        compact
-                        triggerText="Change shipping address"
-                        disabled={Boolean(paymentData)}
-                      />
-                      <CreateAddressModal
-                        buttonText="Add new address"
-                        disabled={Boolean(paymentData)}
-                        callback={(address) => {
-                          setShippingAddress(address)
-                        }}
-                      />
-                    </div>
-                  }
-                  address={shippingAddress}
-                />
-              </div>
-            ) : (
-              <>
-                <CheckoutAddresses
-                  heading="Shipping address"
-                  description="Please select a shipping address."
-                  setAddress={setShippingAddress}
-                />
-                <CreateAddressModal
-                  callback={(address) => {
-                    setShippingAddress(address)
-                  }}
-                />
-              </>
-            )}
-          </>
+        {!shippingAddressSameAsBilling && (
+          <AddressFields
+            heading="Shipping address"
+            disabled={Boolean(paymentData)}
+            address={shippingAddress}
+            onChange={updateShippingField}
+          />
         )}
 
         {!paymentData && (
-          <>
-            <div className="flex flex-col gap-4">
-              <h2 className="font-medium text-xl">Tipo acquirente</h2>
-              <div className="flex gap-6">
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="checkoutB2C"
-                    checked={effectiveCustomerType === 'B2C'}
-                    disabled={Boolean(paymentData)}
-                    onCheckedChange={(checked) => {
-                      if (checked) setCheckoutCustomerType('B2C')
-                    }}
-                  />
-                  <label htmlFor="checkoutB2C">Privato (B2C)</label>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="checkoutB2B"
-                    checked={effectiveCustomerType === 'B2B'}
-                    disabled={Boolean(paymentData)}
-                    onCheckedChange={(checked) => {
-                      if (checked) setCheckoutCustomerType('B2B')
-                    }}
-                  />
-                  <label htmlFor="checkoutB2B">Azienda (B2B)</label>
-                </div>
-              </div>
-              {taxQuote?.isB2BBlocked && (
-                <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-4">
-                  <p className="font-medium">
-                    Per acquisti B2B con indirizzo UE è necessaria una P.IVA valida.
-                  </p>
-                  <p className="text-sm mt-1">
-                    Verifica la P.IVA nella sezione Profilo fiscale del tuo{' '}
-                    <Link href="/account" className="underline">
-                      account
-                    </Link>
-                    .
-                  </p>
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-wrap gap-4">
+          <div className="flex flex-wrap gap-4">
             <Button
               className="self-start"
               disabled={!canGoToPayment || isProcessingPayment}
-              onClick={(e) => {
-                e.preventDefault()
+              onClick={(event) => {
+                event.preventDefault()
                 void initiateStripePayment()
               }}
             >
@@ -517,15 +671,14 @@ export const CheckoutPage: React.FC = () => {
               className="self-start"
               variant="outline"
               disabled={!canGoToPayment || isProcessingPayment}
-              onClick={(e) => {
-                e.preventDefault()
+              onClick={(event) => {
+                event.preventDefault()
                 void placeBankTransferOrder()
               }}
             >
               Place order with bank transfer
             </Button>
           </div>
-          </>
         )}
 
         {!paymentData?.['clientSecret'] && error && (
@@ -533,8 +686,8 @@ export const CheckoutPage: React.FC = () => {
             <Message error={error} />
 
             <Button
-              onClick={(e) => {
-                e.preventDefault()
+              onClick={(event) => {
+                event.preventDefault()
                 router.refresh()
               }}
               variant="default"
@@ -556,16 +709,12 @@ export const CheckoutPage: React.FC = () => {
               >
                 <div className="flex flex-col gap-8">
                   <CheckoutForm
-                    customerEmail={user?.email}
-                    billingAddress={billingAddress}
-                    shippingAddress={effectiveShippingAddress}
+                    customerEmail={customerEmail}
+                    billingAddress={sanitizeAddressForCheckout(billingAddress)}
+                    shippingAddress={sanitizeAddressForCheckout(effectiveShippingAddress)}
                     setProcessingPayment={setProcessingPayment}
                   />
-                  <Button
-                    variant="ghost"
-                    className="self-start"
-                    onClick={() => setPaymentData(null)}
-                  >
+                  <Button variant="ghost" className="self-start" onClick={() => setPaymentData(null)}>
                     Cancel payment
                   </Button>
                 </div>
@@ -654,18 +803,9 @@ export const CheckoutPage: React.FC = () => {
           <hr />
 
           <div className="flex justify-between items-center gap-2">
-            <span className="uppercase">Tax amount</span>{' '}
-            <Price amount={taxQuote?.taxAmount || 0} />
-          </div>
-
-          <div className="flex justify-between items-center gap-2">
             <span className="uppercase">Total</span>{' '}
             <Price className="text-3xl font-medium" amount={taxQuote?.total || cart.subtotal || 0} />
           </div>
-
-          {taxQuote?.reasonCode && (
-            <p className="text-xs uppercase tracking-wide text-primary/50">Tax rule: {taxQuote.reasonCode}</p>
-          )}
         </div>
       )}
     </div>

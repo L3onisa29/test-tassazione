@@ -8,6 +8,7 @@ import { checkRole } from '@/access/utilities'
 
 import { ensureFirstUserIsAdmin } from './hooks/ensureFirstUserIsAdmin'
 import { createCustomerProfile } from './hooks/createCustomerProfile'
+import { syncGuestOrdersOnLogin } from './hooks/syncGuestOrdersOnLogin'
 
 export const Users: CollectionConfig = {
   slug: 'users',
@@ -28,6 +29,7 @@ export const Users: CollectionConfig = {
   },
   hooks: {
     afterChange: [createCustomerProfile],
+    afterLogin: [syncGuestOrdersOnLogin],
   },
   fields: [
     {

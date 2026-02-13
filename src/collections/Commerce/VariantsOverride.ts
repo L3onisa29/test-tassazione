@@ -9,8 +9,9 @@ export const variantsCollectionOverride: CollectionOverride = ({ defaultCollecti
       type: 'checkbox',
       label: 'Prezzo IVA esclusa',
       admin: {
-        description:
-          "Se spuntato, il prezzo è netto e l'IVA verrà aggiunta al checkout. Di default il prezzo è IVA inclusa.",
+        hidden: true,
+        description: 'Campo deprecato: il catalogo usa solo prezzi IVA inclusa.',
+        readOnly: true,
       },
       defaultValue: false,
     },

@@ -263,6 +263,10 @@ export interface Order {
     validationProvider?: string | null;
     validationTimestamp?: string | null;
     validationConfidence?: ('high' | 'medium' | 'low') | null;
+    /**
+     * Use this address as default in checkout.
+     */
+    isDefault?: boolean | null;
   };
   customer?: (number | null) | User;
   customerEmail?: string | null;
@@ -348,7 +352,7 @@ export interface Product {
   priceInEUREnabled?: boolean | null;
   priceInEUR?: number | null;
   /**
-   * Se spuntato, il prezzo è netto e l'IVA verrà aggiunta al checkout. Di default il prezzo è IVA inclusa.
+   * Campo deprecato: il catalogo usa solo prezzi IVA inclusa.
    */
   priceExcludesVat?: boolean | null;
   relatedProducts?: (number | Product)[] | null;
@@ -944,7 +948,7 @@ export interface Variant {
   priceInEUREnabled?: boolean | null;
   priceInEUR?: number | null;
   /**
-   * Se spuntato, il prezzo è netto e l'IVA verrà aggiunta al checkout. Di default il prezzo è IVA inclusa.
+   * Campo deprecato: il catalogo usa solo prezzi IVA inclusa.
    */
   priceExcludesVat?: boolean | null;
   updatedAt: string;
@@ -990,6 +994,10 @@ export interface Transaction {
     validationProvider?: string | null;
     validationTimestamp?: string | null;
     validationConfidence?: ('high' | 'medium' | 'low') | null;
+    /**
+     * Use this address as default in checkout.
+     */
+    isDefault?: boolean | null;
   };
   status: 'pending' | 'succeeded' | 'failed' | 'cancelled' | 'expired' | 'refunded';
   customer?: (number | null) | User;
@@ -1013,6 +1021,16 @@ export interface Transaction {
     shippingNet?: number | null;
     taxAmount?: number | null;
     total?: number | null;
+  };
+  fiscalSnapshot?: {
+    customerType?: ('B2B' | 'B2C') | null;
+    vatValidationStatus?: ('valid' | 'invalid' | 'not_checked' | 'error') | null;
+    customerCountry?: string | null;
+    shippingCountry?: string | null;
+    vatNumber?: string | null;
+    fiscalCode?: string | null;
+    pec?: string | null;
+    sdiCode?: string | null;
   };
   updatedAt: string;
   createdAt: string;
@@ -1075,19 +1093,88 @@ export interface CustomerProfile {
   id: number;
   user: number | User;
   customerType: 'B2B' | 'B2C';
+  billingProfile?: {
+    legalName?: string | null;
+    fiscalCode?: string | null;
+    vatNumber?: string | null;
+    vatValidationStatus?: ('valid' | 'invalid' | 'not_checked' | 'error') | null;
+    vatCheckedAt?: string | null;
+    vatValidationSource?: string | null;
+    pec?: string | null;
+    sdiCode?: string | null;
+    companyOffices?: {
+      main?: {
+        addressLine1?: string | null;
+        addressLine2?: string | null;
+        city?: string | null;
+        state?: string | null;
+        postalCode?: string | null;
+        /**
+         * ISO 3166-1 alpha-2 (e.g. IT, FR, DE).
+         */
+        country?: string | null;
+      };
+      legal?: {
+        addressLine1?: string | null;
+        addressLine2?: string | null;
+        city?: string | null;
+        state?: string | null;
+        postalCode?: string | null;
+        /**
+         * ISO 3166-1 alpha-2 (e.g. IT, FR, DE).
+         */
+        country?: string | null;
+      };
+      operational?: {
+        addressLine1?: string | null;
+        addressLine2?: string | null;
+        city?: string | null;
+        state?: string | null;
+        postalCode?: string | null;
+        /**
+         * ISO 3166-1 alpha-2 (e.g. IT, FR, DE).
+         */
+        country?: string | null;
+      };
+    };
+  };
+  /**
+   * Legacy mirror field. Read compatibility only.
+   */
   legalName?: string | null;
   firstName?: string | null;
   lastName?: string | null;
   /**
-   * ISO 3166-1 alpha-2 (e.g. IT, FR, DE).
+   * Legacy mirror ISO 3166-1 alpha-2 (e.g. IT, FR, DE).
    */
   countryCode: string;
+  /**
+   * Legacy mirror field. Read compatibility only.
+   */
   vatNumber?: string | null;
+  /**
+   * Legacy mirror field. Read compatibility only.
+   */
   vatValidationStatus?: ('valid' | 'invalid' | 'not_checked' | 'error') | null;
+  /**
+   * Legacy mirror field. Read compatibility only.
+   */
   vatCheckedAt?: string | null;
+  /**
+   * Legacy mirror field. Read compatibility only.
+   */
   vatValidationSource?: string | null;
+  /**
+   * Legacy mirror field. Read compatibility only.
+   */
   fiscalCode?: string | null;
+  /**
+   * Legacy mirror field. Read compatibility only.
+   */
   pec?: string | null;
+  /**
+   * Legacy mirror field. Read compatibility only.
+   */
   sdiCode?: string | null;
   classificationSource?: ('auto' | 'manual_override') | null;
   updatedAt: string;
@@ -1155,6 +1242,10 @@ export interface Address {
   validationProvider?: string | null;
   validationTimestamp?: string | null;
   validationConfidence?: ('high' | 'medium' | 'low') | null;
+  /**
+   * Use this address as default in checkout.
+   */
+  isDefault?: boolean | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -1412,6 +1503,52 @@ export interface UsersSelect<T extends boolean = true> {
 export interface CustomerProfilesSelect<T extends boolean = true> {
   user?: T;
   customerType?: T;
+  billingProfile?:
+    | T
+    | {
+        legalName?: T;
+        fiscalCode?: T;
+        vatNumber?: T;
+        vatValidationStatus?: T;
+        vatCheckedAt?: T;
+        vatValidationSource?: T;
+        pec?: T;
+        sdiCode?: T;
+        companyOffices?:
+          | T
+          | {
+              main?:
+                | T
+                | {
+                    addressLine1?: T;
+                    addressLine2?: T;
+                    city?: T;
+                    state?: T;
+                    postalCode?: T;
+                    country?: T;
+                  };
+              legal?:
+                | T
+                | {
+                    addressLine1?: T;
+                    addressLine2?: T;
+                    city?: T;
+                    state?: T;
+                    postalCode?: T;
+                    country?: T;
+                  };
+              operational?:
+                | T
+                | {
+                    addressLine1?: T;
+                    addressLine2?: T;
+                    city?: T;
+                    state?: T;
+                    postalCode?: T;
+                    country?: T;
+                  };
+            };
+      };
   legalName?: T;
   firstName?: T;
   lastName?: T;
@@ -1861,6 +1998,7 @@ export interface AddressesSelect<T extends boolean = true> {
   validationProvider?: T;
   validationTimestamp?: T;
   validationConfidence?: T;
+  isDefault?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -2009,6 +2147,7 @@ export interface OrdersSelect<T extends boolean = true> {
         validationProvider?: T;
         validationTimestamp?: T;
         validationConfidence?: T;
+        isDefault?: T;
       };
   customer?: T;
   customerEmail?: T;
@@ -2100,6 +2239,7 @@ export interface TransactionsSelect<T extends boolean = true> {
         validationProvider?: T;
         validationTimestamp?: T;
         validationConfidence?: T;
+        isDefault?: T;
       };
   status?: T;
   customer?: T;
@@ -2125,6 +2265,18 @@ export interface TransactionsSelect<T extends boolean = true> {
         shippingNet?: T;
         taxAmount?: T;
         total?: T;
+      };
+  fiscalSnapshot?:
+    | T
+    | {
+        customerType?: T;
+        vatValidationStatus?: T;
+        customerCountry?: T;
+        shippingCountry?: T;
+        vatNumber?: T;
+        fiscalCode?: T;
+        pec?: T;
+        sdiCode?: T;
       };
   updatedAt?: T;
   createdAt?: T;

@@ -6,7 +6,10 @@
   "type": "module",
   "scripts": {
     "build": "cross-env NODE_OPTIONS=\"--no-deprecation --max-old-space-size=8000\" next build",
-    "dev": "cross-env NODE_OPTIONS=--no-deprecation next dev",
+    "backfill:billing-profiles": "cross-env NODE_OPTIONS=--no-deprecation tsx src/scripts/backfillBillingProfiles.ts",
+    "backfill:fiscal-snapshots": "cross-env NODE_OPTIONS=--no-deprecation tsx src/scripts/backfillFiscalSnapshots.ts",
+    "backfill:prices-gross": "cross-env NODE_OPTIONS=--no-deprecation tsx src/scripts/backfillPricesGross.ts",
+    "dev": "cross-env NODE_OPTIONS=--no-deprecation next dev -p 3030",
     "dev:prod": "cross-env NODE_OPTIONS=--no-deprecation rm -rf .next && pnpm build && pnpm start",
     "generate:importmap": "cross-env NODE_OPTIONS=--no-deprecation payload generate:importmap",
     "generate:types": "cross-env NODE_OPTIONS=--no-deprecation payload generate:types",
@@ -15,8 +18,8 @@
     "lint:fix": "cross-env NODE_OPTIONS=--no-deprecation next lint --fix",
     "payload": "cross-env NODE_OPTIONS=--no-deprecation payload",
     "reinstall": "cross-env NODE_OPTIONS=--no-deprecation rm -rf node_modules && rm pnpm-lock.yaml && pnpm --ignore-workspace install",
-    "start": "cross-env NODE_OPTIONS=--no-deprecation next start",
-    "stripe-webhooks": "stripe listen --forward-to localhost:3000/api/stripe/webhooks",
+    "start": "cross-env NODE_OPTIONS=--no-deprecation next start -p 3030",
+    "stripe-webhooks": "stripe listen --forward-to localhost:3030/api/stripe/webhooks",
     "test": "pnpm run test:int && pnpm run test:e2e",
     "test:e2e": "cross-env NODE_OPTIONS=\"--no-deprecation --import=tsx/esm\" playwright test --config=playwright.config.ts",
     "test:int": "cross-env NODE_OPTIONS=--no-deprecation vitest run --config ./vitest.config.mts"

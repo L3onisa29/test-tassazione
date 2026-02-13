@@ -11,6 +11,8 @@ import { Order } from '@/payload-types'
 import { OrderItem } from '@/components/OrderItem'
 import { getPayload } from 'payload'
 import { redirect } from 'next/navigation'
+import { AddressListing } from '@/components/addresses/AddressListing'
+import { CreateAddressModal } from '@/components/addresses/CreateAddressModal'
 
 export default async function AccountPage() {
   const headers = await getHeaders()
@@ -55,8 +57,19 @@ export default async function AccountPage() {
       </div>
 
       <div className="border p-8 rounded-lg bg-primary-foreground">
-        <h2 className="text-3xl font-medium mb-8">Profilo fiscale</h2>
+        <h2 className="text-3xl font-medium mb-8">Profilo fatturazione</h2>
         <CustomerProfileForm />
+        <div className="mt-10 pt-10 border-t">
+          <h3 className="text-2xl font-medium mb-6">Indirizzi di spedizione</h3>
+          <p className="text-muted-foreground mb-6">
+            Questi indirizzi vengono usati nel checkout solo quando abiliti la spedizione diversa
+            dall&apos;indirizzo azienda.
+          </p>
+          <AddressListing />
+          <div className="mt-6">
+            <CreateAddressModal />
+          </div>
+        </div>
       </div>
 
       <div className=" border p-8 rounded-lg bg-primary-foreground">

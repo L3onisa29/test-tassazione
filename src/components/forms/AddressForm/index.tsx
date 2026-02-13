@@ -3,6 +3,7 @@ import React, { useCallback } from 'react'
 import { useForm } from 'react-hook-form'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Checkbox } from '@/components/ui/checkbox'
 import { useAddresses } from '@payloadcms/plugin-ecommerce/client/react'
 import { defaultCountries as supportedCountries } from '@payloadcms/plugin-ecommerce/client/react'
 import { Address, Config } from '@/payload-types'
@@ -32,6 +33,7 @@ type AddressFormValues = {
   postalCode?: string | null
   country?: string | null
   phone?: string | null
+  isDefault?: boolean | null
 }
 
 type Props = {
@@ -55,11 +57,13 @@ export const AddressForm: React.FC<Props> = ({
     handleSubmit,
     formState: { errors },
     setValue,
+    watch,
   } = useForm<AddressFormValues>({
     defaultValues: initialData,
   })
 
   const { createAddress, updateAddress } = useAddresses()
+  const isDefault = Boolean(watch('isDefault'))
 
   const onSubmit = useCallback(
     async (data: AddressFormValues) => {
@@ -218,6 +222,17 @@ export const AddressForm: React.FC<Props> = ({
           </Select>
           {errors.country && <FormError message={errors.country.message} />}
         </FormItem>
+
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id="isDefault"
+            checked={isDefault}
+            onCheckedChange={(checked) =>
+              setValue('isDefault', Boolean(checked), { shouldDirty: true })
+            }
+          />
+          <Label htmlFor="isDefault">Imposta come indirizzo predefinito</Label>
+        </div>
       </div>
 
       <Button type="submit">Submit</Button>

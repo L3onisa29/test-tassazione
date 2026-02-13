@@ -1,44 +1,11 @@
 export const ITALY_COUNTRY_CODE = 'IT'
 export const STANDARD_ITALIAN_VAT_RATE = 22
 
-/** Paesi UE (codici ISO 2 lettere). Per export fuori UE non si applica IVA italiana. */
-const EU_COUNTRY_CODES = new Set([
-  'AT',
-  'BE',
-  'BG',
-  'HR',
-  'CY',
-  'CZ',
-  'DK',
-  'EE',
-  'FI',
-  'FR',
-  'DE',
-  'GR',
-  'HU',
-  'IE',
-  'IT',
-  'LV',
-  'LT',
-  'LU',
-  'MT',
-  'NL',
-  'PL',
-  'PT',
-  'RO',
-  'SK',
-  'SI',
-  'ES',
-  'SE',
-])
-
 export type CustomerType = 'B2B' | 'B2C'
 export type VatValidationStatus = 'valid' | 'invalid' | 'not_checked' | 'error'
 
 export type TaxReasonCode =
-  | 'NON_ITALIAN_B2B_SHIPPING_ABROAD_NO_VAT'
-  | 'EXPORT_OUTSIDE_EU_NO_VAT'
-  | 'VAT_INVALID_DOWNGRADED_TO_B2C'
+  | 'FOREIGN_COMPANY_SHIPPING_ABROAD_NO_VAT'
   | 'STANDARD_ITALIAN_VAT_22'
 
 export type ComputeTaxDecisionInput = {
@@ -94,23 +61,15 @@ export const computeTaxDecision = (input: ComputeTaxDecisionInput): ComputeTaxDe
   const customerCountry = normalizeCountryCode(input.customerCountry)
   const shippingCountry = normalizeCountryCode(input.shippingCountry)
 
-  const downgradedToB2C = input.customerType === 'B2B' && input.vatValidationStatus !== 'valid'
-  const resolvedCustomerType: CustomerType = downgradedToB2C ? 'B2C' : input.customerType
-
-  const isExportOutsideEU =
-    customerCountry !== '' &&
-    shippingCountry !== '' &&
-    !EU_COUNTRY_CODES.has(customerCountry) &&
-    !EU_COUNTRY_CODES.has(shippingCountry)
-
+  const resolvedCustomerType: CustomerType = input.customerType
   const isB2BAbroad =
-    resolvedCustomerType === 'B2B' &&
+    input.customerType === 'B2B' &&
     customerCountry !== '' &&
     customerCountry !== ITALY_COUNTRY_CODE &&
     shippingCountry !== '' &&
     shippingCountry !== ITALY_COUNTRY_CODE
 
-  const isVatExempt = isExportOutsideEU || isB2BAbroad
+  const isVatExempt = isB2BAbroad
 
   const vatRate = isVatExempt ? 0 : STANDARD_ITALIAN_VAT_RATE
 
@@ -150,12 +109,8 @@ export const computeTaxDecision = (input: ComputeTaxDecisionInput): ComputeTaxDe
   }
 
   const reasonCode: TaxReasonCode = isVatExempt
-    ? isExportOutsideEU
-      ? 'EXPORT_OUTSIDE_EU_NO_VAT'
-      : 'NON_ITALIAN_B2B_SHIPPING_ABROAD_NO_VAT'
-    : downgradedToB2C
-      ? 'VAT_INVALID_DOWNGRADED_TO_B2C'
-      : 'STANDARD_ITALIAN_VAT_22'
+    ? 'FOREIGN_COMPANY_SHIPPING_ABROAD_NO_VAT'
+    : 'STANDARD_ITALIAN_VAT_22'
 
   return {
     isVatExempt,

@@ -45,23 +45,36 @@ export async function POST(request: Request): Promise<Response> {
       const profile = await payload.findByID({
         collection: 'customer-profiles',
         id: body.customerProfileID,
+        overrideAccess: false,
+        user,
       })
+      const profileData = profile as typeof profile & {
+        billingProfile?: Record<string, unknown> | null
+      }
 
       const canUpdate =
         checkRole(['admin'], user) ||
-        (profile.user && (typeof profile.user === 'object' ? profile.user.id : profile.user) === user.id)
+        (profileData.user &&
+          (typeof profileData.user === 'object' ? profileData.user.id : profileData.user) === user.id)
 
       if (canUpdate) {
         await payload.update({
           collection: 'customer-profiles',
           id: body.customerProfileID,
+          overrideAccess: false,
+          user,
           data: {
             vatNumber: validation.vatNumber,
             vatValidationStatus: validation.status,
             vatValidationSource: validation.source,
             vatCheckedAt: validation.checkedAt,
-            customerType: validation.isValid ? 'B2B' : 'B2C',
-            classificationSource: 'auto',
+            billingProfile: {
+              ...(profileData.billingProfile || {}),
+              vatNumber: validation.vatNumber,
+              vatValidationStatus: validation.status,
+              vatValidationSource: validation.source,
+              vatCheckedAt: validation.checkedAt,
+            },
           },
         })
       }

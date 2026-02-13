@@ -6,9 +6,6 @@ const roundMoney = (value: number): number => (Number.isFinite(value) ? Math.rou
 const grossToNetAt22 = (gross: number): number =>
   roundMoney((gross * 100) / (100 + STANDARD_ITALIAN_VAT_RATE))
 
-const netToGrossAt22 = (net: number): number =>
-  roundMoney((net * (100 + STANDARD_ITALIAN_VAT_RATE)) / 100)
-
 type CartItem = {
   product?: { id: number } | number | null
   variant?: { id: number } | number | null
@@ -25,7 +22,6 @@ export const computeCartTaxTotals = async (args: {
   const productsSlug = (args.productsSlug ?? 'products') as CollectionSlug
   const variantsSlug = (args.variantsSlug ?? 'variants') as CollectionSlug
   const priceField = `priceIn${args.currency ?? 'EUR'}`
-  const priceExcludesVatField = 'priceExcludesVat'
 
   let subtotalNet = 0
   let subtotalGross = 0
@@ -40,42 +36,24 @@ export const computeCartTaxTotals = async (args: {
         id,
         collection: variantsSlug,
         depth: 0,
-        select: { [priceField]: true, [priceExcludesVatField]: true },
+        select: { [priceField]: true },
       })
       const price = Number((variant as unknown as Record<string, unknown>)[priceField]) || 0
-      const excludesVat = Boolean(
-        (variant as unknown as Record<string, unknown>)[priceExcludesVatField],
-      )
       const lineTotal = price * qty
-
-      if (excludesVat) {
-        subtotalNet += lineTotal
-        subtotalGross += netToGrossAt22(lineTotal)
-      } else {
-        subtotalGross += lineTotal
-        subtotalNet += grossToNetAt22(lineTotal)
-      }
+      subtotalGross += lineTotal
+      subtotalNet += grossToNetAt22(lineTotal)
     } else if (item.product) {
       const id = typeof item.product === 'object' ? item.product.id : item.product
       const product = await args.payload.findByID({
         id,
         collection: productsSlug,
         depth: 0,
-        select: { [priceField]: true, [priceExcludesVatField]: true },
+        select: { [priceField]: true },
       })
       const price = Number((product as unknown as Record<string, unknown>)[priceField]) || 0
-      const excludesVat = Boolean(
-        (product as unknown as Record<string, unknown>)[priceExcludesVatField],
-      )
       const lineTotal = price * qty
-
-      if (excludesVat) {
-        subtotalNet += lineTotal
-        subtotalGross += netToGrossAt22(lineTotal)
-      } else {
-        subtotalGross += lineTotal
-        subtotalNet += grossToNetAt22(lineTotal)
-      }
+      subtotalGross += lineTotal
+      subtotalNet += grossToNetAt22(lineTotal)
     }
   }
 

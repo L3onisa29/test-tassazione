@@ -1,13 +1,12 @@
 'use client'
 
 import { LoadingSpinner } from '@/components/LoadingSpinner'
-import { useCart, usePayments } from '@payloadcms/plugin-ecommerce/client/react'
+import { usePayments } from '@payloadcms/plugin-ecommerce/client/react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useEffect, useRef } from 'react'
 
 export const ConfirmOrder: React.FC = () => {
   const { confirmOrder } = usePayments()
-  const { cart } = useCart()
 
   const searchParams = useSearchParams()
   const router = useRouter()
@@ -15,10 +14,6 @@ export const ConfirmOrder: React.FC = () => {
   const isConfirming = useRef(false)
 
   useEffect(() => {
-    if (!cart || !cart.items || cart.items?.length === 0) {
-      return
-    }
-
     const paymentIntentID = searchParams.get('payment_intent')
     const email = searchParams.get('email')
 
@@ -29,10 +24,12 @@ export const ConfirmOrder: React.FC = () => {
         confirmOrder('stripe', {
           additionalData: {
             paymentIntentID,
+            ...(email ? { customerEmail: email } : {}),
           },
         }).then((result) => {
           if (result && typeof result === 'object' && 'orderID' in result && result.orderID) {
-            router.push(`/shop/order/${result.orderID}?email=${email}`)
+            const guestQuery = email ? `?email=${encodeURIComponent(email)}` : ''
+            router.push(`/orders/${result.orderID}${guestQuery}`)
           }
         })
       }
@@ -40,7 +37,7 @@ export const ConfirmOrder: React.FC = () => {
       // If no payment intent ID is found, redirect to the home
       router.push('/')
     }
-  }, [cart, searchParams])
+  }, [confirmOrder, router, searchParams])
 
   return (
     <div className="text-center w-full flex flex-col items-center justify-start gap-4">

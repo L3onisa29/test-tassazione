@@ -1,7 +1,5 @@
-import { taxConfig } from '@/lib/tax/config'
 import { getCustomerTaxContext } from '@/lib/tax/context'
 import { computeTaxDecision } from '@/lib/tax/engine'
-import { isEUCountry } from '@/lib/tax/euCountries'
 import configPromise from '@payload-config'
 import { headers as getHeaders } from 'next/headers'
 import { getPayload } from 'payload'
@@ -26,12 +24,9 @@ export async function POST(request: Request): Promise<Response> {
   const { user } = await payload.auth({ headers })
 
   const body = (await request.json().catch(() => ({}))) as {
-    customerProfileId?: number
     shippingAddressId?: number
     shippingCountry?: string
     customerCountry?: string
-    customerType?: 'B2B' | 'B2C'
-    vatValidationStatus?: 'valid' | 'invalid' | 'not_checked' | 'error'
     items?: QuoteItem[]
     subtotalGross?: number
     subtotalNet?: number
@@ -46,6 +41,7 @@ export async function POST(request: Request): Promise<Response> {
       const shippingAddress = await payload.findByID({
         collection: 'addresses',
         id: body.shippingAddressId,
+        ...(user ? { overrideAccess: false, user } : {}),
       })
       shippingCountry = (shippingAddress.country || '').toUpperCase()
     } catch (error) {
@@ -53,34 +49,16 @@ export async function POST(request: Request): Promise<Response> {
     }
   }
 
-  let customerType = body.customerType
-  let customerCountry = (body.customerCountry || '').trim().toUpperCase()
-  let vatValidationStatus = body.vatValidationStatus
+  const billingCountry = (body.customerCountry || '').trim().toUpperCase()
+  const customerContext = await getCustomerTaxContext({
+    payload,
+    user,
+    fallbackCountry: billingCountry,
+  })
 
-  const addressCountriesProvided = customerCountry !== '' && shippingCountry !== ''
-
-  if (body.customerProfileId) {
-    const profile = await payload.findByID({
-      collection: 'customer-profiles',
-      id: body.customerProfileId,
-    })
-
-    customerType = customerType || profile.customerType
-    customerCountry = addressCountriesProvided
-      ? customerCountry
-      : (profile.countryCode || customerCountry).toUpperCase()
-    vatValidationStatus = profile.vatValidationStatus || vatValidationStatus
-  } else {
-    const customerContext = await getCustomerTaxContext({
-      payload,
-      user,
-      fallbackCountry: customerCountry,
-    })
-
-    customerType = customerContext.customerType
-    vatValidationStatus = customerContext.vatValidationStatus
-    customerCountry = addressCountriesProvided ? customerCountry : customerContext.customerCountry
-  }
+  const customerType = customerContext.customerType
+  const customerCountry = customerContext.customerCountry
+  const vatValidationStatus = customerContext.vatValidationStatus
 
   const hasCartTaxTotals =
     typeof body.subtotalNet === 'number' && typeof body.subtotalGross === 'number'
@@ -96,35 +74,36 @@ export async function POST(request: Request): Promise<Response> {
           typeof body.subtotalGross === 'number'
             ? Math.round(body.subtotalGross)
             : computeSubtotalFromItems(body.items)
-        return taxConfig.catalogPricesAre === 'net'
-          ? { catalogSubtotalNet: catalogSubtotal, shippingNet: body.shippingNet }
-          : { catalogSubtotalGross: catalogSubtotal, shippingGross: body.shippingGross }
+        return { catalogSubtotalGross: catalogSubtotal, shippingGross: body.shippingGross }
       })()
 
   const decision = computeTaxDecision({
-    customerType: customerType || 'B2C',
+    customerType,
     customerCountry,
     shippingCountry,
-    vatValidationStatus: vatValidationStatus || 'not_checked',
+    vatValidationStatus,
     ...taxInput,
   })
 
-  const resolvedCustomerType = customerType || 'B2C'
-  const finalVatStatus = vatValidationStatus || 'not_checked'
-  const isB2BBlocked =
-    resolvedCustomerType === 'B2B' && isEUCountry(customerCountry) && finalVatStatus !== 'valid'
+  const includeDebugTaxDetails =
+    process.env.NODE_ENV !== 'production' || process.env.TAX_QUOTE_DEBUG === 'true'
+
+  if (!includeDebugTaxDetails) {
+    return Response.json({
+      total: decision.total,
+    })
+  }
 
   return Response.json({
+    total: decision.total,
     customerCountry,
     customerType: decision.resolvedCustomerType,
     shippingCountry,
     vatRate: decision.vatRate,
     taxAmount: decision.taxAmount,
     subtotalGross: decision.subtotalGross,
-    total: decision.total,
     reasonCode: decision.reasonCode,
     isVatExempt: decision.isVatExempt,
-    vatValidationStatus: finalVatStatus,
-    isB2BBlocked,
+    vatValidationStatus,
   })
 }

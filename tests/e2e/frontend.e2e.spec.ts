@@ -183,7 +183,7 @@ test.describe('Frontend', () => {
     await expect(heading).toContainText('Unauthorized')
   })
 
-  test('Guest is redirected to login when opening checkout', async ({ page }) => {
+  test('Guest can open checkout without login', async ({ page }) => {
     await logoutAndExpectSuccess(page)
     await addToCartAndConfirm(page, {
       productName: 'Test Product',
@@ -191,7 +191,8 @@ test.describe('Frontend', () => {
     })
 
     await page.goto(`${baseURL}/checkout`)
-    await expect(page).toHaveURL(/\/login\?warning=/)
+    await expect(page).toHaveURL(/\/checkout/)
+    await expect(page.locator('#checkout-email')).toBeVisible()
   })
 
   test('Guest can still access /find-order page', async ({ page }) => {
@@ -585,15 +586,9 @@ test.describe('Frontend', () => {
     await page.goto(`${baseURL}/checkout`)
 
     if (guestEmail) {
-      const emailInput = page.locator('input[type="email"]')
+      const emailInput = page.locator('#checkout-email')
       await emailInput.fill(guestEmail)
-
-      const continueGuestBtn = page.getByRole('button', { name: /continue as guest/i })
-      await continueGuestBtn.click()
     }
-
-    const confirmAddress = page.getByRole('button', { name: 'Confirm address' })
-    await confirmAddress.click()
 
     const { cardNumber, expiryDate, cvc, postcode } = paymentDetails
 

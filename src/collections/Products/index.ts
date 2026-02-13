@@ -147,8 +147,10 @@ export const ProductsCollection: CollectionOverride = ({ defaultCollection }) =>
               type: 'checkbox',
               label: 'Prezzo IVA esclusa',
               admin: {
+                hidden: true,
                 description:
-                  "Se spuntato, il prezzo è netto e l'IVA verrà aggiunta al checkout. Di default il prezzo è IVA inclusa.",
+                  'Campo deprecato: il catalogo usa solo prezzi IVA inclusa.',
+                readOnly: true,
               },
               defaultValue: false,
             },

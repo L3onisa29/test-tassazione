@@ -41,6 +41,11 @@ export const AddressItem: React.FC<Props> = ({
         <p className="font-medium">
           {address.title && <span>{address.title} </span>}
           {address.firstName} {address.lastName}
+          {address.isDefault ? (
+            <span className="ml-2 text-xs rounded px-2 py-0.5 border align-middle">
+              Predefinito
+            </span>
+          ) : null}
         </p>
         <p>{address.company && <span>{address.company} </span>}</p>
         <p>{address.phone && <span>{address.phone}</span>}</p>

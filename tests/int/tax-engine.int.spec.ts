@@ -23,7 +23,7 @@ describe('tax engine', () => {
     const result = computeTaxDecision({
       customerType: 'B2C',
       customerCountry: 'IT',
-      shippingCountry: 'FR',
+      shippingCountry: 'US',
       vatValidationStatus: 'not_checked',
       catalogSubtotalGross: subtotalGross,
     })
@@ -49,7 +49,7 @@ describe('tax engine', () => {
     const result = computeTaxDecision({
       customerType: 'B2B',
       customerCountry: 'IT',
-      shippingCountry: 'DE',
+      shippingCountry: 'US',
       vatValidationStatus: 'valid',
       catalogSubtotalGross: subtotalGross,
     })
@@ -61,7 +61,7 @@ describe('tax engine', () => {
   it('applies VAT 22 for private foreign shipping IT', () => {
     const result = computeTaxDecision({
       customerType: 'B2C',
-      customerCountry: 'FR',
+      customerCountry: 'US',
       shippingCountry: 'IT',
       vatValidationStatus: 'not_checked',
       catalogSubtotalGross: subtotalGross,
@@ -74,8 +74,8 @@ describe('tax engine', () => {
   it('applies VAT 22 for private foreign shipping foreign', () => {
     const result = computeTaxDecision({
       customerType: 'B2C',
-      customerCountry: 'FR',
-      shippingCountry: 'DE',
+      customerCountry: 'US',
+      shippingCountry: 'CA',
       vatValidationStatus: 'not_checked',
       catalogSubtotalGross: subtotalGross,
     })
@@ -87,7 +87,7 @@ describe('tax engine', () => {
   it('applies VAT 22 for foreign company shipping IT', () => {
     const result = computeTaxDecision({
       customerType: 'B2B',
-      customerCountry: 'FR',
+      customerCountry: 'US',
       shippingCountry: 'IT',
       vatValidationStatus: 'valid',
       catalogSubtotalGross: subtotalGross,
@@ -100,8 +100,8 @@ describe('tax engine', () => {
   it('applies NO VAT for foreign company shipping foreign', () => {
     const result = computeTaxDecision({
       customerType: 'B2B',
-      customerCountry: 'FR',
-      shippingCountry: 'DE',
+      customerCountry: 'US',
+      shippingCountry: 'CA',
       vatValidationStatus: 'valid',
       catalogSubtotalGross: subtotalGross,
     })
@@ -110,50 +110,36 @@ describe('tax engine', () => {
     expect(result.isVatExempt).toBe(true)
     expect(result.total).toBe(10000)
     expect(result.taxAmount).toBe(0)
-    expect(result.reasonCode).toBe('NON_ITALIAN_B2B_SHIPPING_ABROAD_NO_VAT')
+    expect(result.reasonCode).toBe('FOREIGN_COMPANY_SHIPPING_ABROAD_NO_VAT')
   })
 
-  it('applies NO VAT for export outside EU (B2C US)', () => {
+  it('keeps NO VAT for foreign company shipping foreign even when VAT status is invalid', () => {
     const result = computeTaxDecision({
-      customerType: 'B2C',
+      customerType: 'B2B',
       customerCountry: 'US',
-      shippingCountry: 'US',
+      shippingCountry: 'CA',
+      vatValidationStatus: 'invalid',
+      catalogSubtotalGross: subtotalGross,
+    })
+
+    expect(result.vatRate).toBe(0)
+    expect(result.isVatExempt).toBe(true)
+    expect(result.total).toBe(10000)
+    expect(result.taxAmount).toBe(0)
+    expect(result.reasonCode).toBe('FOREIGN_COMPANY_SHIPPING_ABROAD_NO_VAT')
+  })
+
+  it('keeps NO VAT for foreign company shipping foreign when VAT status is not checked', () => {
+    const result = computeTaxDecision({
+      customerType: 'B2B',
+      customerCountry: 'US',
+      shippingCountry: 'CA',
       vatValidationStatus: 'not_checked',
       catalogSubtotalGross: subtotalGross,
     })
 
     expect(result.vatRate).toBe(0)
     expect(result.isVatExempt).toBe(true)
-    expect(result.total).toBe(10000)
-    expect(result.taxAmount).toBe(0)
-    expect(result.reasonCode).toBe('EXPORT_OUTSIDE_EU_NO_VAT')
-  })
-
-  it('applies NO VAT for export outside EU (B2B US)', () => {
-    const result = computeTaxDecision({
-      customerType: 'B2B',
-      customerCountry: 'US',
-      shippingCountry: 'US',
-      vatValidationStatus: 'valid',
-      catalogSubtotalGross: subtotalGross,
-    })
-
-    expect(result.vatRate).toBe(0)
-    expect(result.isVatExempt).toBe(true)
-    expect(result.reasonCode).toBe('EXPORT_OUTSIDE_EU_NO_VAT')
-  })
-
-  it('downgrades invalid B2B VAT to B2C', () => {
-    const result = computeTaxDecision({
-      customerType: 'B2B',
-      customerCountry: 'FR',
-      shippingCountry: 'DE',
-      vatValidationStatus: 'invalid',
-      catalogSubtotalGross: subtotalGross,
-    })
-
-    expect(result.resolvedCustomerType).toBe('B2C')
-    expect(result.vatRate).toBe(22)
-    expect(result.reasonCode).toBe('VAT_INVALID_DOWNGRADED_TO_B2C')
+    expect(result.reasonCode).toBe('FOREIGN_COMPANY_SHIPPING_ABROAD_NO_VAT')
   })
 })

@@ -1,4 +1,5 @@
 import { computeCartTaxTotals } from '@/lib/tax/cartTotals'
+import { notifyOrderPlaced } from '@/lib/orders/orderNotifications'
 import { calculateAndStoreTaxDecision } from '@/payments/taxPersistence'
 import type { PaymentAdapter, PaymentAdapterArgs } from '@payloadcms/plugin-ecommerce/types'
 import type { Endpoint, Field } from 'payload'
@@ -134,14 +135,15 @@ export const stripeTaxAdapter = (args: StripeTaxAdapterArgs): PaymentAdapter => 
         currency: currency ?? 'EUR',
       })
 
-      const { taxDecision, taxDecisionDoc, customerContext } = await calculateAndStoreTaxDecision({
+      const { taxDecision, taxDecisionDoc, resolvedTaxContext, fiscalSnapshot } =
+        await calculateAndStoreTaxDecision({
         payload,
         user: req.user,
         billingAddress,
         shippingAddress,
         subtotalNet,
         subtotalGross,
-      })
+        })
 
       const flattenedCart = cart.items.map((item) => {
         const productID = typeof item.product === 'object' ? item.product.id : item.product
@@ -198,24 +200,8 @@ export const stripeTaxAdapter = (args: StripeTaxAdapterArgs): PaymentAdapter => 
             customerID: customer.id,
             paymentIntentID: paymentIntent.id,
           },
-          taxContext: {
-            customerType: customerContext.customerType,
-            customerCountry: customerContext.customerCountry,
-            shippingCountry: (
-              shippingAddress?.country ||
-              billingAddress?.country ||
-              ''
-            ).toUpperCase(),
-            vatValidationStatus: customerContext.vatValidationStatus,
-            vatRate: taxDecision.vatRate,
-            reasonCode: taxDecision.reasonCode,
-            subtotalGross: taxDecision.subtotalGross,
-            subtotalNet: taxDecision.subtotalNet,
-            shippingGross: taxDecision.shippingGross,
-            shippingNet: taxDecision.shippingNet,
-            taxAmount: taxDecision.taxAmount,
-            total: taxDecision.total,
-          },
+          taxContext: resolvedTaxContext,
+          fiscalSnapshot,
           taxDecision: taxDecisionDoc.id,
           paymentStatus: 'requires_payment',
         },
@@ -315,7 +301,7 @@ export const stripeTaxAdapter = (args: StripeTaxAdapterArgs): PaymentAdapter => 
           transactions: [transaction.id],
           taxDecision: taxDecisionID ? Number(taxDecisionID) : undefined,
           taxContext: transaction.taxContext,
-          fiscalSnapshot: {
+          fiscalSnapshot: transaction.fiscalSnapshot || {
             customerType: transaction.taxContext?.customerType,
             vatValidationStatus: transaction.taxContext?.vatValidationStatus,
             customerCountry: transaction.taxContext?.customerCountry,
@@ -345,6 +331,19 @@ export const stripeTaxAdapter = (args: StripeTaxAdapterArgs): PaymentAdapter => 
           paymentStatus: 'paid',
         },
       })
+
+      try {
+        await notifyOrderPlaced({
+          payload,
+          order,
+          customerEmail: customerEmail || req.user?.email,
+        })
+      } catch (error) {
+        payload.logger.warn(
+          { err: error, orderID: order.id },
+          'Order notification failed after Stripe confirmation',
+        )
+      }
 
       return {
         message: 'Order confirmed successfully',

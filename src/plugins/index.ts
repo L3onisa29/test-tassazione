@@ -84,7 +84,7 @@ export const plugins: Plugin[] = [
       slug: 'users',
     },
     carts: {
-      allowGuestCarts: false,
+      allowGuestCarts: true,
       cartsCollectionOverride,
     },
     currencies: {

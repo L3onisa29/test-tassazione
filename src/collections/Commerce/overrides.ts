@@ -39,6 +39,14 @@ export const addressFieldsOverride: AddressFieldsOverride = ({ defaultFields }) 
         },
       ],
     },
+    {
+      name: 'isDefault',
+      type: 'checkbox',
+      defaultValue: false,
+      admin: {
+        description: 'Use this address as default in checkout.',
+      },
+    },
   ]
 }
 
@@ -190,6 +198,20 @@ export const transactionsCollectionOverride: CollectionOverride = ({ defaultColl
           { name: 'shippingNet', type: 'number' },
           { name: 'taxAmount', type: 'number' },
           { name: 'total', type: 'number' },
+        ],
+      },
+      {
+        name: 'fiscalSnapshot',
+        type: 'group',
+        fields: [
+          { name: 'customerType', type: 'select', options: ['B2B', 'B2C'] },
+          { name: 'vatValidationStatus', type: 'select', options: ['valid', 'invalid', 'not_checked', 'error'] },
+          { name: 'customerCountry', type: 'text' },
+          { name: 'shippingCountry', type: 'text' },
+          { name: 'vatNumber', type: 'text' },
+          { name: 'fiscalCode', type: 'text' },
+          { name: 'pec', type: 'text' },
+          { name: 'sdiCode', type: 'text' },
         ],
       },
     ],
