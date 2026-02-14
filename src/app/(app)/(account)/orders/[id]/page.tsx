@@ -29,6 +29,9 @@ export default async function Order({ params, searchParams }: PageProps) {
 
   const { id } = await params
   const { email = '' } = await searchParams
+  const parsedID = Number(id)
+  const orderID = Number.isNaN(parsedID) ? id : parsedID
+  const normalizedEmail = email.trim().toLowerCase()
 
   let order: Order | null = null
 
@@ -44,7 +47,7 @@ export default async function Order({ params, searchParams }: PageProps) {
         and: [
           {
             id: {
-              equals: id,
+              equals: orderID,
             },
           },
           ...(user
@@ -56,11 +59,11 @@ export default async function Order({ params, searchParams }: PageProps) {
                 },
               ]
             : []),
-          ...(email
+          ...(!user && normalizedEmail
             ? [
                 {
                   customerEmail: {
-                    equals: email,
+                    equals: normalizedEmail,
                   },
                 },
               ]
@@ -82,10 +85,10 @@ export default async function Order({ params, searchParams }: PageProps) {
 
     const canAccessAsGuest =
       !user &&
-      email &&
+      normalizedEmail &&
       orderResult &&
       orderResult.customerEmail &&
-      orderResult.customerEmail === email
+      orderResult.customerEmail.toLowerCase() === normalizedEmail
     const canAccessAsUser =
       user &&
       orderResult &&

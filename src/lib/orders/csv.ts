@@ -9,6 +9,8 @@ type ExportOrder = {
     email?: string | null
   } | number | null
   amount?: number | null
+  stripeTaxCalculationID?: string | null
+  stripeTaxTransactionID?: string | null
   taxContext?: {
     taxAmount?: number | null
     subtotalGross?: number | null
@@ -61,6 +63,8 @@ const CSV_HEADERS = [
   'Order Shipping Amount',
   'Order Total Amount',
   'Order Total Tax Amount',
+  'Stripe Tax Calculation ID',
+  'Stripe Tax Transaction ID',
   'SKU',
   'Item #',
   'Item Name',
@@ -125,6 +129,8 @@ export const buildOrdersCsv = (orders: ExportOrder[]): { checksum: string; csv: 
           toCsvDecimal(order.taxContext?.shippingGross),
           toCsvDecimal(order.amount),
           toCsvDecimal(order.taxContext?.taxAmount),
+          order.stripeTaxCalculationID || '',
+          order.stripeTaxTransactionID || '',
           product?.sku || '',
           item?.id || '',
           product?.title || '',

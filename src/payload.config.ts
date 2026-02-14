@@ -18,6 +18,7 @@ import { Categories } from '@/collections/Categories'
 import { AuditLogs } from '@/collections/Commerce/AuditLogs'
 import { CustomerProfiles } from '@/collections/Commerce/CustomerProfiles'
 import { Exports } from '@/collections/Commerce/Exports'
+import { StripeEvents } from '@/collections/Commerce/StripeEvents'
 import { TaxDecisions } from '@/collections/Commerce/TaxDecisions'
 import { Media } from '@/collections/Media'
 import { Pages } from '@/collections/Pages'
@@ -41,7 +42,17 @@ export default buildConfig({
     },
     user: Users.slug,
   },
-  collections: [Users, CustomerProfiles, TaxDecisions, AuditLogs, Exports, Pages, Categories, Media],
+  collections: [
+    Users,
+    CustomerProfiles,
+    TaxDecisions,
+    StripeEvents,
+    AuditLogs,
+    Exports,
+    Pages,
+    Categories,
+    Media,
+  ],
   db: sqliteAdapter({
     client: {
       url: process.env.DATABASE_URL || '',

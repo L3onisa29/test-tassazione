@@ -7,15 +7,15 @@ import { useCart, usePayments } from '@payloadcms/plugin-ecommerce/client/react'
 import { PaymentElement, useElements, useStripe } from '@stripe/react-stripe-js'
 import { useRouter } from 'next/navigation'
 import React, { FormEvent, useCallback } from 'react'
+import { useAuth } from '@/providers/Auth'
 
 type Props = {
   customerEmail?: string
   billingAddress?: Partial<Address>
-  shippingAddress?: Partial<Address>
   setProcessingPayment: React.Dispatch<React.SetStateAction<boolean>>
 }
 
-export const CheckoutForm: React.FC<Props> = ({
+const CheckoutFormComponent: React.FC<Props> = ({
   customerEmail,
   billingAddress,
   setProcessingPayment,
@@ -26,8 +26,35 @@ export const CheckoutForm: React.FC<Props> = ({
   const [isLoading, setIsLoading] = React.useState(false)
   const [isPaymentElementReady, setPaymentElementReady] = React.useState(false)
   const router = useRouter()
+  const { user } = useAuth()
   const { clearCart } = useCart()
   const { confirmOrder } = usePayments()
+
+  const pollOrderConfirmation = useCallback(
+    async (paymentIntentID: string) => {
+      const startedAt = Date.now()
+      const timeoutMs = 45_000
+      const intervalMs = 2_000
+
+      while (Date.now() - startedAt < timeoutMs) {
+        const result = await confirmOrder('stripe', {
+          additionalData: {
+            paymentIntentID,
+            ...(customerEmail ? { customerEmail } : {}),
+          },
+        })
+
+        if (result && typeof result === 'object' && 'orderID' in result && result.orderID) {
+          return result.orderID as string | number
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, intervalMs))
+      }
+
+      throw new Error('Payment captured but order finalization is taking too long. Please refresh shortly.')
+    },
+    [confirmOrder, customerEmail],
+  )
 
   const handleSubmit = useCallback(
     async (e: FormEvent) => {
@@ -53,7 +80,8 @@ export const CheckoutForm: React.FC<Props> = ({
             return
           }
 
-          const returnUrl = `${process.env.NEXT_PUBLIC_SERVER_URL}/checkout/confirm-order${customerEmail ? `?email=${customerEmail}` : ''}`
+          const guestQuery = !user && customerEmail ? `?email=${encodeURIComponent(customerEmail)}` : ''
+          const returnUrl = `${process.env.NEXT_PUBLIC_SERVER_URL}/checkout/confirm-order${guestQuery}`
 
           const { error: stripeError, paymentIntent } = await stripe.confirmPayment({
             confirmParams: {
@@ -79,27 +107,11 @@ export const CheckoutForm: React.FC<Props> = ({
 
           if (paymentIntent && paymentIntent.status === 'succeeded') {
             try {
-              const confirmResult = await confirmOrder('stripe', {
-                additionalData: {
-                  paymentIntentID: paymentIntent.id,
-                  ...(customerEmail ? { customerEmail } : {}),
-                },
-              })
+              const orderID = await pollOrderConfirmation(paymentIntent.id)
+              const redirectUrl = `/checkout/thank-you?orderID=${orderID}${guestQuery ? `&${guestQuery.slice(1)}` : ''}`
 
-              if (
-                confirmResult &&
-                typeof confirmResult === 'object' &&
-                'orderID' in confirmResult &&
-                confirmResult.orderID
-              ) {
-                const redirectUrl = `/orders/${confirmResult.orderID}${customerEmail ? `?email=${customerEmail}` : ''}`
-
-                // Clear the cart after successful payment
-                clearCart()
-
-                // Redirect to order confirmation page
-                router.push(redirectUrl)
-              }
+              clearCart()
+              router.push(redirectUrl)
             } catch (err) {
               console.log({ err })
               const msg = err instanceof Error ? err.message : 'Something went wrong.'
@@ -132,8 +144,10 @@ export const CheckoutForm: React.FC<Props> = ({
       billingAddress?.postalCode,
       billingAddress?.country,
       confirmOrder,
+      pollOrderConfirmation,
       clearCart,
       router,
+      user,
     ],
   )
 
@@ -153,3 +167,5 @@ export const CheckoutForm: React.FC<Props> = ({
     </form>
   )
 }
+
+export const CheckoutForm = React.memo(CheckoutFormComponent)

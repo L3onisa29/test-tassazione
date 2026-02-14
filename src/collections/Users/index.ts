@@ -106,5 +106,22 @@ export const Users: CollectionConfig = {
         ],
       },
     },
+    {
+      name: 'stripeCustomerID',
+      type: 'text',
+      index: true,
+      access: {
+        create: adminOnlyFieldAccess,
+        read: ({ req: { user }, doc }) => {
+          if (user && checkRole(['admin'], user)) return true
+          if (!user || !doc?.id) return false
+          return user.id === doc.id
+        },
+        update: adminOnlyFieldAccess,
+      },
+      admin: {
+        position: 'sidebar',
+      },
+    },
   ],
 }

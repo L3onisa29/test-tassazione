@@ -75,6 +75,7 @@ export interface Config {
     users: User;
     'customer-profiles': CustomerProfile;
     'tax-decisions': TaxDecision;
+    'stripe-events': StripeEvent;
     'audit-logs': AuditLog;
     exports: Export;
     pages: Page;
@@ -113,6 +114,7 @@ export interface Config {
     users: UsersSelect<false> | UsersSelect<true>;
     'customer-profiles': CustomerProfilesSelect<false> | CustomerProfilesSelect<true>;
     'tax-decisions': TaxDecisionsSelect<false> | TaxDecisionsSelect<true>;
+    'stripe-events': StripeEventsSelect<false> | StripeEventsSelect<true>;
     'audit-logs': AuditLogsSelect<false> | AuditLogsSelect<true>;
     exports: ExportsSelect<false> | ExportsSelect<true>;
     pages: PagesSelect<false> | PagesSelect<true>;
@@ -214,6 +216,7 @@ export interface User {
     hasNextPage?: boolean;
     totalDocs?: number;
   };
+  stripeCustomerID?: string | null;
   updatedAt: string;
   createdAt: string;
   email: string;
@@ -290,7 +293,13 @@ export interface Order {
     shippingNet?: number | null;
     taxAmount?: number | null;
     total?: number | null;
+    isReverseCharge?: boolean | null;
+    taxBehavior?: ('inclusive' | 'exclusive') | null;
+    taxCalculationID?: string | null;
+    taxTransactionID?: string | null;
   };
+  stripeTaxCalculationID?: string | null;
+  stripeTaxTransactionID?: string | null;
   fiscalSnapshot?: {
     customerType?: ('B2B' | 'B2C') | null;
     vatValidationStatus?: ('valid' | 'invalid' | 'not_checked' | 'error') | null;
@@ -355,6 +364,10 @@ export interface Product {
    * Campo deprecato: il catalogo usa solo prezzi IVA inclusa.
    */
   priceExcludesVat?: boolean | null;
+  /**
+   * Stripe Tax category code (example: txcd_99999999).
+   */
+  taxCode?: string | null;
   relatedProducts?: (number | Product)[] | null;
   meta?: {
     title?: string | null;
@@ -951,6 +964,10 @@ export interface Variant {
    * Campo deprecato: il catalogo usa solo prezzi IVA inclusa.
    */
   priceExcludesVat?: boolean | null;
+  /**
+   * Stripe Tax category code (example: txcd_99999999).
+   */
+  taxCode?: string | null;
   updatedAt: string;
   createdAt: string;
   deletedAt?: string | null;
@@ -1021,7 +1038,13 @@ export interface Transaction {
     shippingNet?: number | null;
     taxAmount?: number | null;
     total?: number | null;
+    isReverseCharge?: boolean | null;
+    taxBehavior?: ('inclusive' | 'exclusive') | null;
+    taxCalculationID?: string | null;
+    taxTransactionID?: string | null;
   };
+  stripeTaxCalculationID?: string | null;
+  stripeTaxTransactionID?: string | null;
   fiscalSnapshot?: {
     customerType?: ('B2B' | 'B2C') | null;
     vatValidationStatus?: ('valid' | 'invalid' | 'not_checked' | 'error') | null;
@@ -1082,6 +1105,12 @@ export interface TaxDecision {
   shippingNet?: number | null;
   taxAmount?: number | null;
   total?: number | null;
+  stripeCalculationID?: string | null;
+  stripeTransactionID?: string | null;
+  taxBehavior?: ('inclusive' | 'exclusive') | null;
+  isReverseCharge?: boolean | null;
+  taxProvider?: string | null;
+  taxProviderVersion?: string | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -1251,6 +1280,22 @@ export interface Address {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "stripe-events".
+ */
+export interface StripeEvent {
+  id: number;
+  eventID: string;
+  type: string;
+  status: 'processing' | 'completed' | 'failed';
+  source: 'webhook' | 'sync';
+  paymentIntentID?: string | null;
+  processedAt?: string | null;
+  error?: string | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "audit-logs".
  */
 export interface AuditLog {
@@ -1367,6 +1412,10 @@ export interface PayloadLockedDocument {
         value: number | TaxDecision;
       } | null)
     | ({
+        relationTo: 'stripe-events';
+        value: number | StripeEvent;
+      } | null)
+    | ({
         relationTo: 'audit-logs';
         value: number | AuditLog;
       } | null)
@@ -1479,6 +1528,7 @@ export interface UsersSelect<T extends boolean = true> {
   cart?: T;
   addresses?: T;
   customerProfile?: T;
+  stripeCustomerID?: T;
   updatedAt?: T;
   createdAt?: T;
   email?: T;
@@ -1585,6 +1635,27 @@ export interface TaxDecisionsSelect<T extends boolean = true> {
   shippingNet?: T;
   taxAmount?: T;
   total?: T;
+  stripeCalculationID?: T;
+  stripeTransactionID?: T;
+  taxBehavior?: T;
+  isReverseCharge?: T;
+  taxProvider?: T;
+  taxProviderVersion?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "stripe-events_select".
+ */
+export interface StripeEventsSelect<T extends boolean = true> {
+  eventID?: T;
+  type?: T;
+  status?: T;
+  source?: T;
+  paymentIntentID?: T;
+  processedAt?: T;
+  error?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -2016,6 +2087,7 @@ export interface VariantsSelect<T extends boolean = true> {
   priceInEUREnabled?: T;
   priceInEUR?: T;
   priceExcludesVat?: T;
+  taxCode?: T;
   updatedAt?: T;
   createdAt?: T;
   deletedAt?: T;
@@ -2076,6 +2148,7 @@ export interface ProductsSelect<T extends boolean = true> {
   priceInEUREnabled?: T;
   priceInEUR?: T;
   priceExcludesVat?: T;
+  taxCode?: T;
   relatedProducts?: T;
   meta?:
     | T
@@ -2173,7 +2246,13 @@ export interface OrdersSelect<T extends boolean = true> {
         shippingNet?: T;
         taxAmount?: T;
         total?: T;
+        isReverseCharge?: T;
+        taxBehavior?: T;
+        taxCalculationID?: T;
+        taxTransactionID?: T;
       };
+  stripeTaxCalculationID?: T;
+  stripeTaxTransactionID?: T;
   fiscalSnapshot?:
     | T
     | {
@@ -2265,7 +2344,13 @@ export interface TransactionsSelect<T extends boolean = true> {
         shippingNet?: T;
         taxAmount?: T;
         total?: T;
+        isReverseCharge?: T;
+        taxBehavior?: T;
+        taxCalculationID?: T;
+        taxTransactionID?: T;
       };
+  stripeTaxCalculationID?: T;
+  stripeTaxTransactionID?: T;
   fiscalSnapshot?:
     | T
     | {

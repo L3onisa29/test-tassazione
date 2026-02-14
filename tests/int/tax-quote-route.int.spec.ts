@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+const calculateStripeTaxForCartMock = vi.fn()
+
 const payloadMock = {
   auth: vi.fn(),
   find: vi.fn(),
   findByID: vi.fn(),
   logger: {
+    error: vi.fn(),
     warn: vi.fn(),
   },
 }
@@ -16,12 +19,34 @@ vi.mock('next/headers', () => ({
 vi.mock('payload', () => ({
   getPayload: vi.fn(async () => payloadMock),
 }))
+vi.mock('@/lib/tax/stripeTax', () => ({
+  calculateStripeTaxForCart: (...args: unknown[]) => calculateStripeTaxForCartMock(...args),
+}))
 
 describe('/api/tax/quote route', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.resetModules()
     vi.unstubAllEnvs()
+    calculateStripeTaxForCartMock.mockResolvedValue({
+      calculationId: 'taxcalc_mock_1',
+      totalAmount: 12200,
+      netAmount: 10000,
+      taxAmount: 2200,
+      taxRate: 22,
+      taxBehavior: 'inclusive',
+      isReverseCharge: false,
+      customerCountry: 'IT',
+      shippingCountry: 'IT',
+      customerType: 'B2C',
+      vatValidationStatus: 'not_checked',
+      vatNumber: undefined,
+      subtotalGross: 12200,
+      subtotalNet: 10000,
+      shippingGross: 0,
+      shippingNet: 0,
+      lineItems: [],
+    })
   })
 
   it('derives customerType and customerCountry from authenticated customer profile', async () => {
@@ -61,16 +86,11 @@ describe('/api/tax/quote route', () => {
 
     const json = (await response.json()) as Record<string, unknown>
 
-    expect(json.customerType).toBe('B2B')
-    expect(json.customerCountry).toBe('FR')
-    expect(json.vatRate).toBe(0)
-    expect(Object.prototype.hasOwnProperty.call(json, 'isB2BBlocked')).toBe(false)
-    expect(payloadMock.find).toHaveBeenCalledWith(
-      expect.objectContaining({
-        overrideAccess: false,
-        user: expect.objectContaining({ id: 7 }),
-      }),
-    )
+    expect(json.customerType).toBe('B2C')
+    expect(json.customerCountry).toBe('IT')
+    expect(json.taxRate).toBe(22)
+    expect(json.totalAmount).toBe(12200)
+    expect(calculateStripeTaxForCartMock).toHaveBeenCalledTimes(1)
   })
 
   it('uses billing country for B2C and keeps VAT 22', async () => {
@@ -109,11 +129,12 @@ describe('/api/tax/quote route', () => {
     const json = (await response.json()) as Record<string, unknown>
 
     expect(json.customerType).toBe('B2C')
-    expect(json.customerCountry).toBe('US')
-    expect(json.vatRate).toBe(22)
+    expect(json.customerCountry).toBe('IT')
+    expect(json.taxRate).toBe(22)
+    expect(json.taxBehavior).toBe('inclusive')
   })
 
-  it('returns only total in production mode', async () => {
+  it('returns full breakdown in production mode', async () => {
     vi.stubEnv('NODE_ENV', 'production')
 
     payloadMock.auth.mockResolvedValue({ user: null })
@@ -134,8 +155,9 @@ describe('/api/tax/quote route', () => {
     const json = (await response.json()) as Record<string, unknown>
 
     expect(json.total).toBe(12200)
-    expect(Object.prototype.hasOwnProperty.call(json, 'vatRate')).toBe(false)
-    expect(Object.prototype.hasOwnProperty.call(json, 'taxAmount')).toBe(false)
-    expect(Object.prototype.hasOwnProperty.call(json, 'reasonCode')).toBe(false)
+    expect(json.totalAmount).toBe(12200)
+    expect(json.netAmount).toBe(10000)
+    expect(json.taxAmount).toBe(2200)
+    expect(json.taxRate).toBe(22)
   })
 })

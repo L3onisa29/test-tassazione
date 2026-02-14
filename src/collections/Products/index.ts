@@ -155,6 +155,15 @@ export const ProductsCollection: CollectionOverride = ({ defaultCollection }) =>
               defaultValue: false,
             },
             {
+              name: 'taxCode',
+              type: 'text',
+              label: 'Stripe Tax Code',
+              defaultValue: 'txcd_99999999',
+              admin: {
+                description: 'Stripe Tax category code (example: txcd_99999999).',
+              },
+            },
+            {
               name: 'relatedProducts',
               type: 'relationship',
               filterOptions: ({ id }) => {

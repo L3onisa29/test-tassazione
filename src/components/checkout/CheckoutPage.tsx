@@ -3,7 +3,8 @@
 import { Media } from '@/components/Media'
 import { Message } from '@/components/Message'
 import { Price } from '@/components/Price'
-import { CheckoutForm } from '@/components/forms/CheckoutForm'
+import { StripePaymentSection } from '@/components/checkout/StripePaymentSection'
+import { CheckoutAddresses } from '@/components/checkout/CheckoutAddresses'
 import { LoadingSpinner } from '@/components/LoadingSpinner'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -15,18 +16,39 @@ import { useAuth } from '@/providers/Auth'
 import { useTheme } from '@/providers/Theme'
 import { getClientSideURL } from '@/utilities/getURL'
 import { useCart, usePayments } from '@payloadcms/plugin-ecommerce/client/react'
-import { Elements } from '@stripe/react-stripe-js'
 import { loadStripe } from '@stripe/stripe-js'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { AddressItem } from '@/components/addresses/AddressItem'
 
 const apiKey = `${process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY}`
 const stripe = loadStripe(apiKey)
 
 type TaxQuote = {
   total: number
+  totalAmount: number
+  netAmount: number
+  taxAmount: number
+  taxRate: number
+  isReverseCharge: boolean
+  taxBehavior: 'exclusive' | 'inclusive'
+  calculationId?: string
+  subtotalGross: number
+  subtotalNet: number
+  shippingGross: number
+  shippingNet: number
+}
+
+const estimateNetFromGross = (grossAmount: number, quote: TaxQuote | null): number => {
+  if (!quote) return grossAmount
+
+  if (quote.subtotalGross > 0 && quote.subtotalNet >= 0) {
+    return Math.round((grossAmount * quote.subtotalNet) / quote.subtotalGross)
+  }
+
+  return Math.round((grossAmount * 100) / 122)
 }
 
 type BillingProfileMainOffice = {
@@ -66,6 +88,17 @@ type AddressFieldKey =
   | 'postalCode'
   | 'country'
   | 'phone'
+
+type TaxRelevantAddress = Pick<
+  Address,
+  'addressLine1' | 'addressLine2' | 'city' | 'state' | 'postalCode' | 'country'
+>
+
+type CartTaxFingerprintItem = {
+  id: number | string
+  quantity?: number | null
+  variant?: unknown
+}
 
 const normalizeCountryCode = (value?: string | null): string => (value || '').trim().toUpperCase()
 
@@ -122,6 +155,43 @@ const sanitizeAddressForCheckout = (address: Partial<Address>): Partial<Address>
     ...address,
     country: (normalizeCountryCode(address.country) || undefined) as Address['country'] | undefined,
   }
+}
+
+const toTaxRelevantAddress = (address: Partial<Address>): Partial<TaxRelevantAddress> => ({
+  addressLine1: toNullableText(address.addressLine1),
+  addressLine2: toNullableText(address.addressLine2),
+  city: toNullableText(address.city),
+  state: toNullableText(address.state),
+  postalCode: toNullableText(address.postalCode),
+  country: (normalizeCountryCode(address.country) || undefined) as Address['country'] | undefined,
+})
+
+const buildTaxAddressFingerprint = (address: Partial<Address>): string =>
+  JSON.stringify(toTaxRelevantAddress(address))
+
+const getVariantID = (variant: unknown): number | string | null => {
+  if (typeof variant === 'object' && variant && 'id' in variant) {
+    const candidate = (variant as { id?: number | string }).id
+    return typeof candidate === 'number' || typeof candidate === 'string' ? candidate : null
+  }
+
+  return typeof variant === 'number' || typeof variant === 'string' ? variant : null
+}
+
+const buildCartTaxFingerprint = (
+  items: CartTaxFingerprintItem[] | undefined,
+  currency: string | undefined,
+): string => {
+  if (!items?.length) return ''
+
+  return JSON.stringify({
+    currency: currency || 'EUR',
+    items: items.map((item) => ({
+      id: item.id,
+      quantity: item.quantity || 0,
+      variantID: getVariantID(item.variant),
+    })),
+  })
 }
 
 const isAddressComplete = (address?: Partial<Address>): boolean => {
@@ -272,12 +342,25 @@ export const CheckoutPage: React.FC = () => {
   const [billingAddress, setBillingAddress] = useState<Partial<Address>>({})
   const [shippingAddress, setShippingAddress] = useState<Partial<Address>>({})
   const [shippingAddressSameAsBilling, setShippingAddressSameAsBilling] = useState(true)
-  const [paymentData, setPaymentData] = useState<null | Record<string, unknown>>(null)
+  const [showShippingAddressSelector, setShowShippingAddressSelector] = useState(false)
+  const [checkoutStep, setCheckoutStep] = useState<'details' | 'payment'>('details')
+  const [stripeFormClientSecret, setStripeFormClientSecret] = useState('')
+  const [stripeFormPaymentIntentID, setStripeFormPaymentIntentID] = useState('')
   const [isProcessingPayment, setProcessingPayment] = useState(false)
   const [taxQuote, setTaxQuote] = useState<TaxQuote | null>(null)
   const [error, setError] = useState<null | string>(null)
+  const lastTaxFingerprintRef = useRef<string>('')
+  const didPrefillRef = useRef(false)
+  const prefilledUserIDRef = useRef<number | string | null>(null)
+  const hasUserEditedAddressesRef = useRef(false)
+  const paymentSessionFingerprintRef = useRef<string>('')
+  const taxAbortRef = useRef<AbortController | null>(null)
+  const taxRequestCountRef = useRef(0)
+  const initiatePaymentRef = useRef(initiatePayment)
+  const checkoutDebug = process.env.NEXT_PUBLIC_CHECKOUT_DEBUG === 'true'
 
   const cartIsEmpty = !cart || !cart.items || !cart.items.length
+  const hasActiveStripeSession = Boolean(stripeFormClientSecret && stripeFormPaymentIntentID)
 
   const effectiveShippingAddress = useMemo(() => {
     return shippingAddressSameAsBilling ? billingAddress : shippingAddress
@@ -291,49 +374,93 @@ export const CheckoutPage: React.FC = () => {
     )
   }, [customerEmail, billingAddress, effectiveShippingAddress])
 
-  const stripeClientSecret =
-    typeof paymentData?.clientSecret === 'string' ? paymentData.clientSecret : ''
+  const activePaymentIntentID = stripeFormPaymentIntentID
+
+  const stripeAppearance = useMemo(
+    () => ({
+      theme: 'stripe' as const,
+      variables: {
+        borderRadius: '6px',
+        colorPrimary: '#858585',
+        gridColumnSpacing: '20px',
+        gridRowSpacing: '20px',
+        colorBackground: theme === 'dark' ? '#0a0a0a' : cssVariables.colors.base0,
+        colorDanger: cssVariables.colors.error500,
+        colorDangerText: cssVariables.colors.error500,
+        colorIcon: theme === 'dark' ? cssVariables.colors.base0 : cssVariables.colors.base1000,
+        colorText: theme === 'dark' ? '#858585' : cssVariables.colors.base1000,
+        colorTextPlaceholder: '#858585',
+        fontFamily: 'Geist, sans-serif',
+        fontSizeBase: '16px',
+        fontWeightBold: '600',
+        fontWeightNormal: '500',
+        spacingUnit: '4px',
+      },
+    }),
+    [theme],
+  )
 
   const stripeElementsOptions = useMemo(
     () =>
-      stripeClientSecret
+      stripeFormClientSecret
         ? {
-            appearance: {
-              theme: 'stripe' as const,
-              variables: {
-                borderRadius: '6px',
-                colorPrimary: '#858585',
-                gridColumnSpacing: '20px',
-                gridRowSpacing: '20px',
-                colorBackground: theme === 'dark' ? '#0a0a0a' : cssVariables.colors.base0,
-                colorDanger: cssVariables.colors.error500,
-                colorDangerText: cssVariables.colors.error500,
-                colorIcon:
-                  theme === 'dark' ? cssVariables.colors.base0 : cssVariables.colors.base1000,
-                colorText: theme === 'dark' ? '#858585' : cssVariables.colors.base1000,
-                colorTextPlaceholder: '#858585',
-                fontFamily: 'Geist, sans-serif',
-                fontSizeBase: '16px',
-                fontWeightBold: '600',
-                fontWeightNormal: '500',
-                spacingUnit: '4px',
-              },
-            },
-            clientSecret: stripeClientSecret,
+            appearance: stripeAppearance,
+            clientSecret: stripeFormClientSecret,
           }
         : null,
-    [stripeClientSecret, theme],
+    [stripeAppearance, stripeFormClientSecret],
+  )
+
+  const debugLog = useCallback(
+    (message: string, details?: Record<string, unknown>) => {
+      if (!checkoutDebug) return
+      console.info(`[checkout] ${message}`, details || {})
+    },
+    [checkoutDebug],
+  )
+
+  useEffect(() => {
+    initiatePaymentRef.current = initiatePayment
+  }, [initiatePayment])
+
+  useEffect(() => {
+    debugLog('stripe session state changed', {
+      hasActiveStripeSession,
+      paymentIntentID: stripeFormPaymentIntentID || null,
+      hasClientSecret: Boolean(stripeFormClientSecret),
+    })
+  }, [debugLog, hasActiveStripeSession, stripeFormClientSecret, stripeFormPaymentIntentID])
+
+  const billingTaxAddressFingerprint = useMemo(
+    () => buildTaxAddressFingerprint(billingAddress),
+    [billingAddress],
+  )
+
+  const shippingTaxAddressFingerprint = useMemo(
+    () => buildTaxAddressFingerprint(effectiveShippingAddress),
+    [effectiveShippingAddress],
   )
 
   useEffect(() => {
     setCustomerEmail(user?.email || '')
 
     if (!user) {
+      didPrefillRef.current = false
+      prefilledUserIDRef.current = null
+      hasUserEditedAddressesRef.current = false
       setBillingAddress({})
       setShippingAddress({})
       setShippingAddressSameAsBilling(true)
+      setShowShippingAddressSelector(false)
       return
     }
+
+    if (prefilledUserIDRef.current !== user.id) {
+      didPrefillRef.current = false
+      prefilledUserIDRef.current = user.id
+    }
+
+    if (didPrefillRef.current || hasUserEditedAddressesRef.current) return
 
     let cancelled = false
 
@@ -355,7 +482,7 @@ export const CheckoutPage: React.FC = () => {
         if (profileResponse.ok) {
           const profileJson = (await profileResponse.json()) as { doc: CustomerProfileDoc | null }
           const profileAddress = buildOrganizationAddress(profileJson.doc)
-          if (profileAddress) {
+          if (profileAddress && !hasUserEditedAddressesRef.current) {
             setBillingAddress(profileAddress)
           }
         }
@@ -365,9 +492,13 @@ export const CheckoutPage: React.FC = () => {
           const addresses = Array.isArray(addressesJson.docs) ? addressesJson.docs : []
           const defaultAddress = addresses.find((address) => address?.isDefault) || addresses[0]
 
-          if (defaultAddress) {
+          if (defaultAddress && !hasUserEditedAddressesRef.current) {
             setShippingAddress(getAddressFromDoc(defaultAddress))
           }
+        }
+
+        if (!cancelled) {
+          didPrefillRef.current = true
         }
       } catch {
         if (!cancelled) {
@@ -381,9 +512,10 @@ export const CheckoutPage: React.FC = () => {
     return () => {
       cancelled = true
     }
-  }, [user])
+  }, [user?.id])
 
   const updateBillingField = useCallback((field: AddressFieldKey, value: string) => {
+    hasUserEditedAddressesRef.current = true
     setBillingAddress((current) => ({
       ...current,
       [field]: value,
@@ -391,17 +523,82 @@ export const CheckoutPage: React.FC = () => {
   }, [])
 
   const updateShippingField = useCallback((field: AddressFieldKey, value: string) => {
+    hasUserEditedAddressesRef.current = true
     setShippingAddress((current) => ({
       ...current,
       [field]: value,
     }))
   }, [])
 
+  const selectShippingAddress = useCallback((address: Partial<Address>) => {
+    hasUserEditedAddressesRef.current = true
+
+    const selected = getAddressFromDoc(address)
+    setShippingAddress(selected)
+    setShippingAddressSameAsBilling(false)
+    setShowShippingAddressSelector(false)
+
+    setBillingAddress((current) => {
+      if (isAddressComplete(current)) return current
+      return selected
+    })
+  }, [])
+
+  const cartTaxFingerprint = useMemo(
+    () =>
+      buildCartTaxFingerprint(
+        cart?.items as CartTaxFingerprintItem[] | undefined,
+        cart?.currency || undefined,
+      ),
+    [cart?.currency, cart?.items],
+  )
+
+  const taxRelevantFingerprint = useMemo(() => {
+    return JSON.stringify({
+      cart: cartTaxFingerprint,
+      customerEmail: customerEmail.trim().toLowerCase(),
+      billingAddress: billingTaxAddressFingerprint,
+      shippingAddress: shippingTaxAddressFingerprint,
+    })
+  }, [billingTaxAddressFingerprint, cartTaxFingerprint, customerEmail, shippingTaxAddressFingerprint])
+
+  const taxQuoteFingerprint = useMemo(() => {
+    if (!cartTaxFingerprint || !isAddressComplete(billingAddress) || !isAddressComplete(effectiveShippingAddress)) {
+      return ''
+    }
+
+    return JSON.stringify({
+      billingAddress: billingTaxAddressFingerprint,
+      cart: cartTaxFingerprint,
+      shippingAddress: shippingTaxAddressFingerprint,
+    })
+  }, [
+    billingTaxAddressFingerprint,
+    cartTaxFingerprint,
+    shippingTaxAddressFingerprint,
+    billingAddress,
+    effectiveShippingAddress,
+  ])
+
+  const isNoVatPricing = Boolean(
+    taxQuote && taxQuote.taxBehavior === 'exclusive' && Number(taxQuote.taxRate || 0) === 0,
+  )
+  const vatDiscountSubtotal = taxQuote ? Math.max(0, taxQuote.subtotalGross - taxQuote.subtotalNet) : 0
+
   const loadTaxQuote = useCallback(async () => {
-    if (!cart || !isAddressComplete(billingAddress) || !isAddressComplete(effectiveShippingAddress)) {
+    if (!taxQuoteFingerprint || !cart) {
       setTaxQuote(null)
       return
     }
+
+    taxAbortRef.current?.abort()
+    const controller = new AbortController()
+    taxAbortRef.current = controller
+    taxRequestCountRef.current += 1
+    debugLog('tax quote request start', {
+      requestNumber: taxRequestCountRef.current,
+      taxQuoteFingerprint,
+    })
 
     try {
       const response = await fetch('/api/tax/quote', {
@@ -409,16 +606,37 @@ export const CheckoutPage: React.FC = () => {
         headers: {
           'Content-Type': 'application/json',
         },
+        signal: controller.signal,
         body: JSON.stringify({
+          shippingAddress: {
+            line1: effectiveShippingAddress.addressLine1,
+            line2: effectiveShippingAddress.addressLine2,
+            city: effectiveShippingAddress.city,
+            state: effectiveShippingAddress.state,
+            postal_code: effectiveShippingAddress.postalCode,
+            country: effectiveShippingAddress.country,
+          },
+          billingAddress: {
+            line1: billingAddress.addressLine1,
+            line2: billingAddress.addressLine2,
+            city: billingAddress.city,
+            state: billingAddress.state,
+            postal_code: billingAddress.postalCode,
+            country: billingAddress.country,
+          },
           shippingCountry: effectiveShippingAddress.country,
           customerCountry: billingAddress.country,
-          ...(typeof (cart as { subtotalNet?: number }).subtotalNet === 'number' &&
-          typeof (cart as { subtotalGross?: number }).subtotalGross === 'number'
-            ? {
-                subtotalNet: (cart as { subtotalNet: number }).subtotalNet,
-                subtotalGross: (cart as { subtotalGross: number }).subtotalGross,
-              }
-            : { subtotalGross: cart.subtotal || 0 }),
+          currency: cart.currency || 'EUR',
+          items: cart.items?.map((item) => ({
+            id: item.id,
+            productID:
+              typeof item.product === 'object' && item.product
+                ? item.product.id
+                : item.product,
+            variantID: getVariantID(item.variant),
+            quantity: item.quantity,
+          })),
+          shippingCostCents: 0,
         }),
       })
 
@@ -428,14 +646,74 @@ export const CheckoutPage: React.FC = () => {
 
       const quote = (await response.json()) as TaxQuote
       setTaxQuote(quote)
+      debugLog('tax quote request success', {
+        requestNumber: taxRequestCountRef.current,
+      })
     } catch {
+      if (controller.signal.aborted) {
+        debugLog('tax quote request aborted', {
+          requestNumber: taxRequestCountRef.current,
+        })
+        return
+      }
       setTaxQuote(null)
+      debugLog('tax quote request failed', {
+        requestNumber: taxRequestCountRef.current,
+      })
+    } finally {
+      if (taxAbortRef.current === controller) {
+        taxAbortRef.current = null
+      }
     }
-  }, [cart, billingAddress, effectiveShippingAddress])
+  }, [billingAddress, cart, debugLog, effectiveShippingAddress, taxQuoteFingerprint])
 
   useEffect(() => {
-    void loadTaxQuote()
-  }, [loadTaxQuote])
+    if (!taxQuoteFingerprint) {
+      lastTaxFingerprintRef.current = ''
+      return
+    }
+
+    if (lastTaxFingerprintRef.current === taxQuoteFingerprint) return
+
+    const timeoutID = setTimeout(() => {
+      lastTaxFingerprintRef.current = taxQuoteFingerprint
+      void loadTaxQuote()
+    }, 300)
+
+    return () => clearTimeout(timeoutID)
+  }, [loadTaxQuote, taxQuoteFingerprint])
+
+  useEffect(() => {
+    return () => {
+      taxAbortRef.current?.abort()
+    }
+  }, [])
+
+  const checkoutFormBillingAddress = useMemo(
+    () => sanitizeAddressForCheckout(billingAddress),
+    [billingAddress],
+  )
+
+  useEffect(() => {
+    if (!hasActiveStripeSession) return
+    if (!taxRelevantFingerprint) return
+    if (!paymentSessionFingerprintRef.current) return
+    if (paymentSessionFingerprintRef.current === taxRelevantFingerprint) return
+
+    debugLog('payment session invalidated due to tax-relevant changes', {
+      previousFingerprint: paymentSessionFingerprintRef.current,
+      nextFingerprint: taxRelevantFingerprint,
+      paymentIntentID: activePaymentIntentID,
+    })
+
+    setError(
+      'Billing/shipping data changed. We restarted card payment setup to keep totals correct. Please click "Continue to card payment" again.',
+    )
+    setStripeFormClientSecret('')
+    setStripeFormPaymentIntentID('')
+    setCheckoutStep('details')
+    paymentSessionFingerprintRef.current = ''
+  }, [activePaymentIntentID, debugLog, hasActiveStripeSession, taxRelevantFingerprint])
 
   const validateShippingAddress = useCallback(async (): Promise<boolean> => {
     if (!isAddressComplete(effectiveShippingAddress)) {
@@ -498,7 +776,16 @@ export const CheckoutPage: React.FC = () => {
       })) as Record<string, unknown>
 
       if (data) {
-        setPaymentData(data)
+        const clientSecret = typeof data.clientSecret === 'string' ? data.clientSecret : ''
+        const paymentIntentID = typeof data.paymentIntentID === 'string' ? data.paymentIntentID : ''
+        setStripeFormClientSecret(clientSecret)
+        setStripeFormPaymentIntentID(paymentIntentID)
+        setCheckoutStep('payment')
+        paymentSessionFingerprintRef.current = taxRelevantFingerprint
+        debugLog('stripe session created', {
+          hasClientSecret: Boolean(clientSecret),
+          paymentIntentID,
+        })
       }
     } catch (paymentError) {
       const errorData = paymentError instanceof Error ? parsePaymentError(paymentError) : null
@@ -511,7 +798,16 @@ export const CheckoutPage: React.FC = () => {
       setError(errorMessage)
       toast.error(errorMessage)
     }
-  }, [billingAddress, canGoToPayment, customerEmail, effectiveShippingAddress, initiatePayment, validateShippingAddress])
+  }, [
+    billingAddress,
+    canGoToPayment,
+    customerEmail,
+    debugLog,
+    effectiveShippingAddress,
+    initiatePayment,
+    taxRelevantFingerprint,
+    validateShippingAddress,
+  ])
 
   const placeBankTransferOrder = useCallback(async () => {
     if (!canGoToPayment) {
@@ -588,6 +884,17 @@ export const CheckoutPage: React.FC = () => {
   return (
     <div className="flex flex-col items-stretch justify-stretch my-8 md:flex-row grow gap-10 md:gap-6 lg:gap-8">
       <div className="basis-full lg:basis-2/3 flex flex-col gap-8 justify-stretch">
+        <div className="rounded-lg border p-4 flex items-center justify-between">
+          <p className={`text-sm ${checkoutStep === 'details' ? 'font-semibold' : 'text-muted-foreground'}`}>
+            Step 1: Billing & shipping
+          </p>
+          <p className={`text-sm ${checkoutStep === 'payment' ? 'font-semibold' : 'text-muted-foreground'}`}>
+            Step 2: Card payment
+          </p>
+        </div>
+
+        {checkoutStep === 'details' && (
+          <>
         <h2 className="font-medium text-3xl">Contact</h2>
 
         <div className="rounded-lg border p-4 space-y-3">
@@ -597,7 +904,7 @@ export const CheckoutPage: React.FC = () => {
               id="checkout-email"
               type="email"
               value={customerEmail}
-              disabled={Boolean(paymentData)}
+              disabled={hasActiveStripeSession}
               onChange={(event) => setCustomerEmail(event.target.value)}
               placeholder="name@example.com"
             />
@@ -622,14 +929,14 @@ export const CheckoutPage: React.FC = () => {
 
         <AddressFields
           heading="Billing address"
-          disabled={Boolean(paymentData)}
+          disabled={hasActiveStripeSession}
           address={billingAddress}
           onChange={updateBillingField}
         />
 
         {user && (
           <p className="text-sm text-muted-foreground -mt-4">
-            Billing fields are prefilled from your profile when available.
+            Billing fields are prefilled from your account profile when available.
           </p>
         )}
 
@@ -637,24 +944,63 @@ export const CheckoutPage: React.FC = () => {
           <Checkbox
             id="shippingDifferent"
             checked={!shippingAddressSameAsBilling}
-            disabled={Boolean(paymentData)}
+            disabled={hasActiveStripeSession}
             onCheckedChange={(state) => {
-              setShippingAddressSameAsBilling(!Boolean(state))
+              const shouldUseDifferentShipping = Boolean(state)
+              hasUserEditedAddressesRef.current = true
+              setShippingAddressSameAsBilling(!shouldUseDifferentShipping)
+              if (user) {
+                setShowShippingAddressSelector(shouldUseDifferentShipping)
+              }
             }}
           />
           <label htmlFor="shippingDifferent">Use a different shipping address</label>
         </div>
 
-        {!shippingAddressSameAsBilling && (
+        {user && !shippingAddressSameAsBilling && (
+          <div className="rounded-lg border p-4 space-y-4">
+            <h3 className="font-medium text-lg">Shipping address</h3>
+            {showShippingAddressSelector ? (
+              <>
+                <p className="text-sm text-muted-foreground">
+                  Select an address from your profile, then continue checkout.
+                </p>
+                <CheckoutAddresses
+                  compact
+                  mode="inline"
+                  disabled={hasActiveStripeSession}
+                  setAddress={selectShippingAddress}
+                />
+              </>
+            ) : (
+              <div className="space-y-4">
+                <AddressItem address={shippingAddress as Address} hideActions />
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={hasActiveStripeSession}
+                  onClick={(event) => {
+                    event.preventDefault()
+                    setShowShippingAddressSelector(true)
+                  }}
+                >
+                  Change address
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {!user && !shippingAddressSameAsBilling && (
           <AddressFields
             heading="Shipping address"
-            disabled={Boolean(paymentData)}
+            disabled={hasActiveStripeSession}
             address={shippingAddress}
             onChange={updateShippingField}
           />
         )}
 
-        {!paymentData && (
+        {!hasActiveStripeSession && (
           <div className="flex flex-wrap gap-4">
             <Button
               className="self-start"
@@ -664,7 +1010,7 @@ export const CheckoutPage: React.FC = () => {
                 void initiateStripePayment()
               }}
             >
-              Go to card payment
+              Continue to card payment
             </Button>
 
             <Button
@@ -681,7 +1027,28 @@ export const CheckoutPage: React.FC = () => {
           </div>
         )}
 
-        {!paymentData?.['clientSecret'] && error && (
+          </>
+        )}
+
+        {checkoutStep === 'payment' && (
+          <div className="rounded-lg border p-4 flex items-center justify-between">
+            <p className="text-sm text-muted-foreground">
+              Review completed. Proceed with card payment.
+            </p>
+            <Button
+              variant="outline"
+              type="button"
+              onClick={(event) => {
+                event.preventDefault()
+                setCheckoutStep('details')
+              }}
+            >
+              Back to details
+            </Button>
+          </div>
+        )}
+
+        {!hasActiveStripeSession && error && (
           <div className="my-8">
             <Message error={error} />
 
@@ -697,31 +1064,24 @@ export const CheckoutPage: React.FC = () => {
           </div>
         )}
 
-        <Suspense fallback={<React.Fragment />}>
-          {Boolean(stripeClientSecret) && (
-            <div className="pb-16">
-              <h2 className="font-medium text-3xl">Payment</h2>
-              {error && <p>{`Error: ${error}`}</p>}
-              <Elements
-                key={stripeClientSecret}
-                options={stripeElementsOptions ?? undefined}
-                stripe={stripe}
-              >
-                <div className="flex flex-col gap-8">
-                  <CheckoutForm
-                    customerEmail={customerEmail}
-                    billingAddress={sanitizeAddressForCheckout(billingAddress)}
-                    shippingAddress={sanitizeAddressForCheckout(effectiveShippingAddress)}
-                    setProcessingPayment={setProcessingPayment}
-                  />
-                  <Button variant="ghost" className="self-start" onClick={() => setPaymentData(null)}>
-                    Cancel payment
-                  </Button>
-                </div>
-              </Elements>
-            </div>
-          )}
-        </Suspense>
+        {checkoutStep === 'payment' && hasActiveStripeSession && stripeElementsOptions && (
+          <StripePaymentSection
+            checkoutDebug={checkoutDebug}
+            clientSecret={stripeFormClientSecret}
+            customerEmail={customerEmail}
+            billingAddressForStripe={checkoutFormBillingAddress}
+            onCancel={() => {
+              setStripeFormClientSecret('')
+              setStripeFormPaymentIntentID('')
+              setCheckoutStep('details')
+              paymentSessionFingerprintRef.current = ''
+              debugLog('stripe session cancelled')
+            }}
+            setProcessingPayment={setProcessingPayment}
+            stripe={stripe}
+            stripeElementsOptions={stripeElementsOptions}
+          />
+        )}
       </div>
 
       {!cartIsEmpty && (
@@ -792,7 +1152,20 @@ export const CheckoutPage: React.FC = () => {
                       </div>
                     </div>
 
-                    {typeof price === 'number' && <Price amount={price} />}
+                    {typeof price === 'number' && (
+                      <div className="flex flex-col items-end">
+                        {isNoVatPricing ? (
+                          <>
+                            <span className="text-xs uppercase text-primary/60">List price (VAT incl.)</span>
+                            <Price amount={price} className="text-sm text-primary/70 line-through" />
+                            <span className="text-xs uppercase text-primary/60 mt-1">Charged (no VAT)</span>
+                            <Price amount={estimateNetFromGross(price, taxQuote)} />
+                          </>
+                        ) : (
+                          <Price amount={price} />
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               )
@@ -802,10 +1175,53 @@ export const CheckoutPage: React.FC = () => {
 
           <hr />
 
-          <div className="flex justify-between items-center gap-2">
-            <span className="uppercase">Total</span>{' '}
-            <Price className="text-3xl font-medium" amount={taxQuote?.total || cart.subtotal || 0} />
-          </div>
+          {taxQuote ? (
+            <div className="flex flex-col gap-3">
+              {isNoVatPricing ? (
+                <>
+                  <div className="flex justify-between items-center gap-2">
+                    <span className="uppercase text-sm text-primary/70">Subtotal (list, VAT incl.)</span>
+                    <Price amount={taxQuote.subtotalGross} />
+                  </div>
+                  <div className="flex justify-between items-center gap-2">
+                    <span className="uppercase text-sm text-primary/70">
+                      VAT discount
+                      {taxQuote.isReverseCharge ? ' (Reverse charge)' : ' (Export outside EU)'}
+                    </span>
+                    <Price amount={-vatDiscountSubtotal} />
+                  </div>
+                  <div className="flex justify-between items-center gap-2">
+                    <span className="uppercase text-sm text-primary/70">Subtotal charged (no VAT)</span>
+                    <Price amount={taxQuote.subtotalNet} />
+                  </div>
+                </>
+              ) : (
+                <div className="flex justify-between items-center gap-2">
+                  <span className="uppercase text-sm text-primary/70">Subtotal (net)</span>
+                  <Price amount={taxQuote.subtotalNet} />
+                </div>
+              )}
+              <div className="flex justify-between items-center gap-2">
+                <span className="uppercase text-sm text-primary/70">
+                  {taxQuote.isReverseCharge
+                    ? 'VAT 0% (Reverse charge)'
+                    : isNoVatPricing
+                      ? 'VAT 0% (Export outside EU)'
+                    : `VAT (${Number(taxQuote.taxRate || 0).toFixed(2)}%)`}
+                </span>
+                <Price amount={taxQuote.taxAmount} />
+              </div>
+              <div className="flex justify-between items-center gap-2">
+                <span className="uppercase">Total</span>
+                <Price className="text-3xl font-medium" amount={taxQuote.totalAmount} />
+              </div>
+            </div>
+          ) : (
+            <div className="flex justify-between items-center gap-2">
+              <span className="uppercase">Total</span>{' '}
+              <Price className="text-3xl font-medium" amount={cart.subtotal || 0} />
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -16,7 +16,7 @@ import { useState } from 'react'
 
 type Props = {
   selectedAddress?: Address
-  setAddress: React.Dispatch<React.SetStateAction<Partial<Address> | undefined>>
+  setAddress: (address: Partial<Address>) => void
   heading?: string
   description?: string
   setSubmit?: React.Dispatch<React.SetStateAction<() => void | Promise<void>>>

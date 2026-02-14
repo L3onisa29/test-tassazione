@@ -15,5 +15,14 @@ export const variantsCollectionOverride: CollectionOverride = ({ defaultCollecti
       },
       defaultValue: false,
     },
+    {
+      name: 'taxCode',
+      type: 'text',
+      label: 'Stripe Tax Code',
+      defaultValue: 'txcd_99999999',
+      admin: {
+        description: 'Stripe Tax category code (example: txcd_99999999).',
+      },
+    },
   ],
 })

@@ -1,31 +1,35 @@
 export async function POST(request: Request): Promise<Response> {
-  const upstreamURL = `${new URL(request.url).origin}/api/payments/stripe/webhooks`
-  const rawBody = await request.text()
+  // Backward-compatible proxy: keep legacy endpoint working while Stripe dashboard
+  // is migrated to /api/payments/stripe/webhooks.
+  const body = await request.text()
+  const forwardURL = new URL('/api/payments/stripe/webhooks', request.url)
 
-  try {
-    const upstreamResponse = await fetch(upstreamURL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': request.headers.get('content-type') || 'application/json',
-        ...(request.headers.get('stripe-signature')
-          ? { 'stripe-signature': request.headers.get('stripe-signature') as string }
-          : {}),
-      },
-      body: rawBody,
-    })
+  const forwardHeaders = new Headers()
+  const signature = request.headers.get('stripe-signature')
+  const contentType = request.headers.get('content-type')
 
-    const responseBody = await upstreamResponse.text()
-
-    return new Response(responseBody, {
-      status: upstreamResponse.status,
-      headers: {
-        'Content-Type': upstreamResponse.headers.get('content-type') || 'application/json',
-      },
-    })
-  } catch {
-    return Response.json(
-      { error: 'Unable to reach Stripe webhook handler.' },
-      { status: 502 },
-    )
+  if (signature) {
+    forwardHeaders.set('stripe-signature', signature)
   }
+
+  if (contentType) {
+    forwardHeaders.set('content-type', contentType)
+  }
+
+  const upstreamResponse = await fetch(forwardURL, {
+    method: 'POST',
+    headers: forwardHeaders,
+    body,
+  })
+
+  const upstreamBody = await upstreamResponse.text()
+
+  return new Response(upstreamBody, {
+    status: upstreamResponse.status,
+    headers: {
+      'content-type': upstreamResponse.headers.get('content-type') || 'application/json',
+      'X-Stripe-Webhook-Deprecated': 'true',
+      'X-Stripe-Webhook-Forwarded-To': '/api/payments/stripe/webhooks',
+    },
+  })
 }

@@ -10,6 +10,10 @@ type OrderLike = {
 }
 
 type NotifyOrderPlacedArgs = {
+  context?: {
+    paymentIntentID?: string
+    transactionID?: number | string
+  }
   payload: Payload
   order: OrderLike
   customerEmail?: string | null
@@ -52,7 +56,14 @@ export const notifyOrderPlaced = async (args: NotifyOrderPlacedArgs): Promise<vo
   })
 
   if (!recipient) {
-    args.payload.logger.warn({ orderID: args.order.id }, 'Order notification skipped: missing recipient')
+    args.payload.logger.warn(
+      {
+        orderID: args.order.id,
+        paymentIntentID: args.context?.paymentIntentID,
+        transactionID: args.context?.transactionID,
+      },
+      'Order notification skipped: missing recipient',
+    )
     return
   }
 

@@ -116,7 +116,19 @@ export const ordersCollectionOverride: CollectionOverride = ({ defaultCollection
           { name: 'shippingNet', type: 'number' },
           { name: 'taxAmount', type: 'number' },
           { name: 'total', type: 'number' },
+          { name: 'isReverseCharge', type: 'checkbox' },
+          { name: 'taxBehavior', type: 'select', options: ['inclusive', 'exclusive'] },
+          { name: 'taxCalculationID', type: 'text' },
+          { name: 'taxTransactionID', type: 'text' },
         ],
+      },
+      {
+        name: 'stripeTaxCalculationID',
+        type: 'text',
+      },
+      {
+        name: 'stripeTaxTransactionID',
+        type: 'text',
       },
       {
         name: 'fiscalSnapshot',
@@ -198,7 +210,19 @@ export const transactionsCollectionOverride: CollectionOverride = ({ defaultColl
           { name: 'shippingNet', type: 'number' },
           { name: 'taxAmount', type: 'number' },
           { name: 'total', type: 'number' },
+          { name: 'isReverseCharge', type: 'checkbox' },
+          { name: 'taxBehavior', type: 'select', options: ['inclusive', 'exclusive'] },
+          { name: 'taxCalculationID', type: 'text' },
+          { name: 'taxTransactionID', type: 'text' },
         ],
+      },
+      {
+        name: 'stripeTaxCalculationID',
+        type: 'text',
+      },
+      {
+        name: 'stripeTaxTransactionID',
+        type: 'text',
       },
       {
         name: 'fiscalSnapshot',

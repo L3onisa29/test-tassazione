@@ -108,5 +108,31 @@ export const TaxDecisions: CollectionConfig = {
       name: 'total',
       type: 'number',
     },
+    {
+      name: 'stripeCalculationID',
+      type: 'text',
+    },
+    {
+      name: 'stripeTransactionID',
+      type: 'text',
+    },
+    {
+      name: 'taxBehavior',
+      type: 'select',
+      options: ['inclusive', 'exclusive'],
+    },
+    {
+      name: 'isReverseCharge',
+      type: 'checkbox',
+      defaultValue: false,
+    },
+    {
+      name: 'taxProvider',
+      type: 'text',
+    },
+    {
+      name: 'taxProviderVersion',
+      type: 'text',
+    },
   ],
 }
