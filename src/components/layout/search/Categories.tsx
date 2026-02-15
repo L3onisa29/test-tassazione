@@ -2,17 +2,30 @@ import configPromise from '@payload-config'
 import { getPayload } from 'payload'
 import clsx from 'clsx'
 import React, { Suspense } from 'react'
+import { unstable_cache } from 'next/cache'
 
-import { FilterList } from './filter'
 import { CategoryItem } from './Categories.client'
 
-async function CategoryList() {
-  const payload = await getPayload({ config: configPromise })
+const getCachedCategories = unstable_cache(
+  async () => {
+    const payload = await getPayload({ config: configPromise })
 
-  const categories = await payload.find({
-    collection: 'categories',
-    sort: 'title',
-  })
+    return payload.find({
+      collection: 'categories',
+      sort: 'title',
+      limit: 100,
+      select: {
+        id: true,
+        title: true,
+      },
+    })
+  },
+  ['shop-categories'],
+  { tags: ['categories'] },
+)
+
+async function CategoryList() {
+  const categories = await getCachedCategories()
 
   return (
     <div>

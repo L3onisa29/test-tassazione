@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 
 import { mergeOpenGraph } from '@/utilities/mergeOpenGraph'
-import React, { Fragment } from 'react'
+import React, { Suspense } from 'react'
 import { ConfirmOrder } from '@/components/checkout/ConfirmOrder'
 
 type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>
@@ -13,7 +13,16 @@ export default async function ConfirmOrderPage({
 }) {
   return (
     <div className="container min-h-[90vh] flex py-12">
-      <ConfirmOrder />
+      <Suspense
+        fallback={
+          <div className="text-center w-full flex flex-col items-center justify-start gap-4">
+            <h1 className="text-2xl">Confirming Order</h1>
+            <p className="text-muted-foreground">Loading payment confirmation...</p>
+          </div>
+        }
+      >
+        <ConfirmOrder />
+      </Suspense>
     </div>
   )
 }

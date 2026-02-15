@@ -4,15 +4,11 @@ import type { Metadata } from 'next'
 import { mergeOpenGraph } from '@/utilities/mergeOpenGraph'
 
 import { OrderItem } from '@/components/OrderItem'
-import { headers as getHeaders } from 'next/headers'
-import configPromise from '@payload-config'
-import { getPayload } from 'payload'
 import { redirect } from 'next/navigation'
+import { getRequestContext } from '@/utilities/getRequestContext'
 
 export default async function Orders() {
-  const headers = await getHeaders()
-  const payload = await getPayload({ config: configPromise })
-  const { user } = await payload.auth({ headers })
+  const { payload, user } = await getRequestContext()
 
   let orders: Order[] | null = null
 
@@ -23,14 +19,23 @@ export default async function Orders() {
   try {
     const ordersResult = await payload.find({
       collection: 'orders',
-      limit: 0,
-      pagination: false,
+      limit: 50,
+      sort: '-createdAt',
       user,
       overrideAccess: false,
       where: {
         customer: {
           equals: user?.id,
         },
+      },
+      select: {
+        id: true,
+        createdAt: true,
+        status: true,
+        paymentStatus: true,
+        items: true,
+        amount: true,
+        currency: true,
       },
     })
 

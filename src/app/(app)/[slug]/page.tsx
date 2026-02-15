@@ -7,7 +7,7 @@ import configPromise from '@payload-config'
 import { getPayload } from 'payload'
 import { draftMode } from 'next/headers'
 import { homeStaticData } from '@/endpoints/seed/home-static'
-import React from 'react'
+import React, { cache } from 'react'
 
 import type { Page } from '@/payload-types'
 import { notFound } from 'next/navigation'
@@ -44,9 +44,10 @@ type Args = {
 
 export default async function Page({ params }: Args) {
   const { slug = 'home' } = await params
-  const url = '/' + slug
+  const { isEnabled: draft } = await draftMode()
 
   let page = await queryPageBySlug({
+    draft,
     slug,
   })
 
@@ -71,17 +72,17 @@ export default async function Page({ params }: Args) {
 
 export async function generateMetadata({ params }: Args): Promise<Metadata> {
   const { slug = 'home' } = await params
+  const { isEnabled: draft } = await draftMode()
 
-  const page = await queryPageBySlug({
+  const page = await queryPageMetaBySlug({
+    draft,
     slug,
   })
 
   return generateMeta({ doc: page })
 }
 
-const queryPageBySlug = async ({ slug }: { slug: string }) => {
-  const { isEnabled: draft } = await draftMode()
-
+const queryPageBySlug = cache(async ({ draft, slug }: { draft: boolean; slug: string }) => {
   const payload = await getPayload({ config: configPromise })
 
   const result = await payload.find({
@@ -103,4 +104,33 @@ const queryPageBySlug = async ({ slug }: { slug: string }) => {
   })
 
   return result.docs?.[0] || null
-}
+})
+
+const queryPageMetaBySlug = cache(async ({ draft, slug }: { draft: boolean; slug: string }) => {
+  const payload = await getPayload({ config: configPromise })
+
+  const result = await payload.find({
+    collection: 'pages',
+    depth: 1,
+    draft,
+    limit: 1,
+    overrideAccess: draft,
+    select: {
+      title: true,
+      slug: true,
+      meta: true,
+    },
+    where: {
+      and: [
+        {
+          slug: {
+            equals: slug,
+          },
+        },
+        ...(draft ? [] : [{ _status: { equals: 'published' } }]),
+      ],
+    },
+  })
+
+  return result.docs?.[0] || null
+})

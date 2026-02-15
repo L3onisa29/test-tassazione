@@ -3,21 +3,17 @@ import type { Metadata } from 'next'
 import { Button } from '@/components/ui/button'
 import { mergeOpenGraph } from '@/utilities/mergeOpenGraph'
 import Link from 'next/link'
-import { headers as getHeaders } from 'next/headers.js'
-import configPromise from '@payload-config'
 import { AccountForm } from '@/components/forms/AccountForm'
 import { CustomerProfileForm } from '@/components/forms/CustomerProfileForm'
 import { Order } from '@/payload-types'
 import { OrderItem } from '@/components/OrderItem'
-import { getPayload } from 'payload'
 import { redirect } from 'next/navigation'
 import { AddressListing } from '@/components/addresses/AddressListing'
 import { CreateAddressModal } from '@/components/addresses/CreateAddressModal'
+import { getRequestContext } from '@/utilities/getRequestContext'
 
 export default async function AccountPage() {
-  const headers = await getHeaders()
-  const payload = await getPayload({ config: configPromise })
-  const { user } = await payload.auth({ headers })
+  const { payload, user } = await getRequestContext()
 
   let orders: Order[] | null = null
 
@@ -31,13 +27,22 @@ export default async function AccountPage() {
     const ordersResult = await payload.find({
       collection: 'orders',
       limit: 5,
+      sort: '-createdAt',
       user,
       overrideAccess: false,
-      pagination: false,
       where: {
         customer: {
           equals: user?.id,
         },
+      },
+      select: {
+        id: true,
+        createdAt: true,
+        status: true,
+        paymentStatus: true,
+        items: true,
+        amount: true,
+        currency: true,
       },
     })
 

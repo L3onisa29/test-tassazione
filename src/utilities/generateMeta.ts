@@ -1,10 +1,18 @@
 import type { Metadata } from 'next'
 
-import type { Page, Product } from '../payload-types'
-
 import { mergeOpenGraph } from './mergeOpenGraph'
 
-export const generateMeta = async (args: { doc: Page | Product }): Promise<Metadata> => {
+type MetaDoc = {
+  meta?: {
+    description?: string | null
+    image?: { url?: string | null } | number | null
+    title?: string | null
+  } | null
+  slug?: string | null
+  title?: string | null
+}
+
+export const generateMeta = async (args: { doc: MetaDoc | null }): Promise<Metadata> => {
   const { doc } = args || {}
 
   const ogImage =

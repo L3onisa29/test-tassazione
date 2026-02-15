@@ -9,7 +9,7 @@ import { getPayload } from 'payload'
 import { draftMode } from 'next/headers'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import React, { Suspense } from 'react'
+import React, { cache, Suspense } from 'react'
 import { Button } from '@/components/ui/button'
 import { ChevronLeftIcon } from 'lucide-react'
 import { Metadata } from 'next'
@@ -22,7 +22,8 @@ type Args = {
 
 export async function generateMetadata({ params }: Args): Promise<Metadata> {
   const { slug } = await params
-  const product = await queryProductBySlug({ slug })
+  const { isEnabled: draft } = await draftMode()
+  const product = await queryProductMetaBySlug({ draft, slug })
 
   if (!product) return notFound()
 
@@ -61,7 +62,8 @@ export async function generateMetadata({ params }: Args): Promise<Metadata> {
 
 export default async function ProductPage({ params }: Args) {
   const { slug } = await params
-  const product = await queryProductBySlug({ slug })
+  const { isEnabled: draft } = await draftMode()
+  const product = await queryProductBySlug({ draft, slug })
 
   if (!product) return notFound()
 
@@ -182,9 +184,7 @@ function RelatedProducts({ products }: { products: Product[] }) {
   )
 }
 
-const queryProductBySlug = async ({ slug }: { slug: string }) => {
-  const { isEnabled: draft } = await draftMode()
-
+const queryProductBySlug = cache(async ({ draft, slug }: { draft: boolean; slug: string }) => {
   const payload = await getPayload({ config: configPromise })
 
   const result = await payload.find({
@@ -215,4 +215,35 @@ const queryProductBySlug = async ({ slug }: { slug: string }) => {
   })
 
   return result.docs?.[0] || null
-}
+})
+
+const queryProductMetaBySlug = cache(async ({ draft, slug }: { draft: boolean; slug: string }) => {
+  const payload = await getPayload({ config: configPromise })
+
+  const result = await payload.find({
+    collection: 'products',
+    depth: 1,
+    draft,
+    limit: 1,
+    overrideAccess: draft,
+    select: {
+      title: true,
+      slug: true,
+      _status: true,
+      gallery: true,
+      meta: true,
+    },
+    where: {
+      and: [
+        {
+          slug: {
+            equals: slug,
+          },
+        },
+        ...(draft ? [] : [{ _status: { equals: 'published' } }]),
+      ],
+    },
+  })
+
+  return result.docs?.[0] || null
+})
