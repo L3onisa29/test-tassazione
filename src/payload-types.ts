@@ -74,7 +74,6 @@ export interface Config {
   collections: {
     users: User;
     'customer-profiles': CustomerProfile;
-    'tax-decisions': TaxDecision;
     'stripe-events': StripeEvent;
     'audit-logs': AuditLog;
     exports: Export;
@@ -113,7 +112,6 @@ export interface Config {
   collectionsSelect: {
     users: UsersSelect<false> | UsersSelect<true>;
     'customer-profiles': CustomerProfilesSelect<false> | CustomerProfilesSelect<true>;
-    'tax-decisions': TaxDecisionsSelect<false> | TaxDecisionsSelect<true>;
     'stripe-events': StripeEventsSelect<false> | StripeEventsSelect<true>;
     'audit-logs': AuditLogsSelect<false> | AuditLogsSelect<true>;
     exports: ExportsSelect<false> | ExportsSelect<true>;
@@ -279,7 +277,6 @@ export interface Order {
   currency?: ('USD' | 'EUR') | null;
   paymentStatus?: ('requires_payment' | 'paid' | 'failed' | 'pending_bank_transfer') | null;
   paymentMethodLabel?: ('stripe_card' | 'bank_transfer') | null;
-  taxDecision?: (number | null) | TaxDecision;
   taxContext?: {
     customerType?: ('B2B' | 'B2C') | null;
     taxRegime?: ('domestic' | 'oss' | 'reverse_charge' | 'export') | null;
@@ -1036,7 +1033,6 @@ export interface Transaction {
   amount?: number | null;
   currency?: ('USD' | 'EUR') | null;
   paymentStatus?: ('requires_payment' | 'paid' | 'failed' | 'pending_bank_transfer') | null;
-  taxDecision?: (number | null) | TaxDecision;
   taxContext?: {
     customerType?: ('B2B' | 'B2C') | null;
     taxRegime?: ('domestic' | 'oss' | 'reverse_charge' | 'export') | null;
@@ -1108,43 +1104,70 @@ export interface Cart {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "tax-decisions".
+ * via the `definition` "addresses".
  */
-export interface TaxDecision {
+export interface Address {
   id: number;
-  customerProfile?: (number | null) | CustomerProfile;
-  customerType: 'B2B' | 'B2C';
-  resolvedCustomerType?: ('B2B' | 'B2C') | null;
-  taxRegime: 'domestic' | 'oss' | 'reverse_charge' | 'export';
-  customerCountry: string;
-  shippingCountry: string;
-  vatValidationStatus?: ('valid' | 'invalid' | 'not_checked' | 'error') | null;
-  isVatExempt?: boolean | null;
-  vatRate: number;
-  reasonCode: string;
-  decisionVersion: string;
-  subtotalGross?: number | null;
-  subtotalNet?: number | null;
-  shippingGross?: number | null;
-  shippingNet?: number | null;
-  taxAmount?: number | null;
-  total?: number | null;
-  stripeCalculationID?: string | null;
-  stripeTransactionID?: string | null;
-  taxBehavior?: ('inclusive' | 'exclusive') | null;
-  isReverseCharge?: boolean | null;
-  ossRegistrationStatus?: ('active' | 'missing' | 'unchecked' | 'not_applicable') | null;
-  taxClassification?:
-    | {
-        [k: string]: unknown;
-      }
-    | unknown[]
-    | string
-    | number
-    | boolean
-    | null;
-  taxProvider?: string | null;
-  taxProviderVersion?: string | null;
+  customer?: (number | null) | User;
+  title?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  company?: string | null;
+  addressLine1?: string | null;
+  addressLine2?: string | null;
+  city?: string | null;
+  state?: string | null;
+  postalCode?: string | null;
+  country:
+    | 'US'
+    | 'GB'
+    | 'CA'
+    | 'AU'
+    | 'AT'
+    | 'BE'
+    | 'BR'
+    | 'BG'
+    | 'CY'
+    | 'CZ'
+    | 'DK'
+    | 'EE'
+    | 'FI'
+    | 'FR'
+    | 'DE'
+    | 'GR'
+    | 'HK'
+    | 'HU'
+    | 'IN'
+    | 'IE'
+    | 'IT'
+    | 'JP'
+    | 'LV'
+    | 'LT'
+    | 'LU'
+    | 'MY'
+    | 'MT'
+    | 'MX'
+    | 'NL'
+    | 'NZ'
+    | 'NO'
+    | 'PL'
+    | 'PT'
+    | 'RO'
+    | 'SG'
+    | 'SK'
+    | 'SI'
+    | 'ES'
+    | 'SE'
+    | 'CH';
+  phone?: string | null;
+  isDeliverable?: boolean | null;
+  validationProvider?: string | null;
+  validationTimestamp?: string | null;
+  validationConfidence?: ('high' | 'medium' | 'low') | null;
+  /**
+   * Use this address as default in checkout.
+   */
+  isDefault?: boolean | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -1240,75 +1263,6 @@ export interface CustomerProfile {
    */
   sdiCode?: string | null;
   classificationSource?: ('auto' | 'manual_override') | null;
-  updatedAt: string;
-  createdAt: string;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "addresses".
- */
-export interface Address {
-  id: number;
-  customer?: (number | null) | User;
-  title?: string | null;
-  firstName?: string | null;
-  lastName?: string | null;
-  company?: string | null;
-  addressLine1?: string | null;
-  addressLine2?: string | null;
-  city?: string | null;
-  state?: string | null;
-  postalCode?: string | null;
-  country:
-    | 'US'
-    | 'GB'
-    | 'CA'
-    | 'AU'
-    | 'AT'
-    | 'BE'
-    | 'BR'
-    | 'BG'
-    | 'CY'
-    | 'CZ'
-    | 'DK'
-    | 'EE'
-    | 'FI'
-    | 'FR'
-    | 'DE'
-    | 'GR'
-    | 'HK'
-    | 'HU'
-    | 'IN'
-    | 'IE'
-    | 'IT'
-    | 'JP'
-    | 'LV'
-    | 'LT'
-    | 'LU'
-    | 'MY'
-    | 'MT'
-    | 'MX'
-    | 'NL'
-    | 'NZ'
-    | 'NO'
-    | 'PL'
-    | 'PT'
-    | 'RO'
-    | 'SG'
-    | 'SK'
-    | 'SI'
-    | 'ES'
-    | 'SE'
-    | 'CH';
-  phone?: string | null;
-  isDeliverable?: boolean | null;
-  validationProvider?: string | null;
-  validationTimestamp?: string | null;
-  validationConfidence?: ('high' | 'medium' | 'low') | null;
-  /**
-   * Use this address as default in checkout.
-   */
-  isDefault?: boolean | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -1440,10 +1394,6 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'customer-profiles';
         value: number | CustomerProfile;
-      } | null)
-    | ({
-        relationTo: 'tax-decisions';
-        value: number | TaxDecision;
       } | null)
     | ({
         relationTo: 'stripe-events';
@@ -1645,39 +1595,6 @@ export interface CustomerProfilesSelect<T extends boolean = true> {
   pec?: T;
   sdiCode?: T;
   classificationSource?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "tax-decisions_select".
- */
-export interface TaxDecisionsSelect<T extends boolean = true> {
-  customerProfile?: T;
-  customerType?: T;
-  resolvedCustomerType?: T;
-  taxRegime?: T;
-  customerCountry?: T;
-  shippingCountry?: T;
-  vatValidationStatus?: T;
-  isVatExempt?: T;
-  vatRate?: T;
-  reasonCode?: T;
-  decisionVersion?: T;
-  subtotalGross?: T;
-  subtotalNet?: T;
-  shippingGross?: T;
-  shippingNet?: T;
-  taxAmount?: T;
-  total?: T;
-  stripeCalculationID?: T;
-  stripeTransactionID?: T;
-  taxBehavior?: T;
-  isReverseCharge?: T;
-  ossRegistrationStatus?: T;
-  taxClassification?: T;
-  taxProvider?: T;
-  taxProviderVersion?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -2267,7 +2184,6 @@ export interface OrdersSelect<T extends boolean = true> {
   currency?: T;
   paymentStatus?: T;
   paymentMethodLabel?: T;
-  taxDecision?: T;
   taxContext?:
     | T
     | {
@@ -2369,7 +2285,6 @@ export interface TransactionsSelect<T extends boolean = true> {
   amount?: T;
   currency?: T;
   paymentStatus?: T;
-  taxDecision?: T;
   taxContext?:
     | T
     | {

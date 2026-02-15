@@ -107,7 +107,7 @@ export const CustomerProfiles: CollectionConfig = {
       'billingProfile.vatValidationStatus',
       'updatedAt',
     ],
-    group: 'Commerce',
+    group: 'Ecommerce',
     useAsTitle: 'legalName',
   },
   access: {

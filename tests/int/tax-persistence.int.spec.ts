@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { calculateAndStoreTaxDecision } from '@/payments/taxPersistence'
 
 describe('taxPersistence', () => {
-  it('stores v2 decision and returns resolved tax context plus fiscal snapshot', async () => {
+  it('returns resolved tax context plus fiscal snapshot', async () => {
     const payloadMock = {
       find: vi.fn().mockResolvedValue({
         docs: [
@@ -38,7 +38,6 @@ describe('taxPersistence', () => {
           },
         ],
       }),
-      create: vi.fn().mockResolvedValue({ id: 501 }),
     }
 
     const result = await calculateAndStoreTaxDecision({
@@ -50,24 +49,11 @@ describe('taxPersistence', () => {
       subtotalGross: 12200,
     })
 
-    expect(result.taxDecisionDoc.id).toBe(501)
     expect(result.resolvedTaxContext.customerType).toBe('B2B')
     expect(result.resolvedTaxContext.customerCountry).toBe('FR')
     expect(result.resolvedTaxContext.shippingCountry).toBe('DE')
     expect(result.resolvedTaxContext.vatRate).toBe(0)
     expect(result.resolvedTaxContext.reasonCode).toBe('FOREIGN_COMPANY_SHIPPING_ABROAD_NO_VAT')
     expect(result.fiscalSnapshot.vatNumber).toBe('FR123')
-
-    expect(payloadMock.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        collection: 'tax-decisions',
-        data: expect.objectContaining({
-          decisionVersion: 'v2',
-          customerCountry: 'FR',
-          shippingCountry: 'DE',
-          vatRate: 0,
-        }),
-      }),
-    )
   })
 })

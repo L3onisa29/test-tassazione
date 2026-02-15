@@ -42,15 +42,14 @@ export const bankTransferAdapter = (args?: PaymentAdapterArgs): PaymentAdapter =
         currency: currency ?? 'EUR',
       })
 
-      const { taxDecision, taxDecisionDoc, resolvedTaxContext, fiscalSnapshot } =
-        await calculateAndStoreTaxDecision({
+      const { taxDecision, resolvedTaxContext, fiscalSnapshot } = await calculateAndStoreTaxDecision({
         payload,
         user: req.user,
         billingAddress,
         shippingAddress,
         subtotalNet,
         subtotalGross,
-        })
+      })
 
       const flattenedCart = cart.items.map((item) => {
         const productID = typeof item.product === 'object' ? item.product.id : item.product
@@ -86,7 +85,6 @@ export const bankTransferAdapter = (args?: PaymentAdapterArgs): PaymentAdapter =
           },
           taxContext: resolvedTaxContext,
           fiscalSnapshot,
-          taxDecision: taxDecisionDoc.id,
           paymentStatus: 'pending_bank_transfer',
         },
       })
@@ -94,7 +92,6 @@ export const bankTransferAdapter = (args?: PaymentAdapterArgs): PaymentAdapter =
       return {
         message: 'Bank transfer initiated',
         transactionID: transaction.id,
-        taxDecisionID: taxDecisionDoc.id,
         total: taxDecision.total,
       }
     },
@@ -147,7 +144,6 @@ export const bankTransferAdapter = (args?: PaymentAdapterArgs): PaymentAdapter =
           shippingAddress: transaction.billingAddress,
           status: 'processing',
           transactions: [transaction.id],
-          taxDecision: transaction.taxDecision,
           taxContext: transaction.taxContext,
           fiscalSnapshot: transaction.fiscalSnapshot || {
             customerType: transaction.taxContext?.customerType,

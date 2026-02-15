@@ -5,7 +5,7 @@ export const AuditLogs: CollectionConfig = {
   slug: 'audit-logs',
   admin: {
     defaultColumns: ['entityType', 'entityID', 'action', 'actor', 'createdAt'],
-    group: 'Commerce',
+    group: 'Ecommerce',
   },
   access: {
     create: adminOnly,

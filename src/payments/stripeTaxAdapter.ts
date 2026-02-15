@@ -292,40 +292,6 @@ const buildFiscalSnapshot = (args: {
   }
 }
 
-const createTaxDecisionDoc = async (args: {
-  payload: Parameters<NonNullable<Endpoint['handler']>>[0]['payload']
-  taxContext: TaxContext
-}) => {
-  return args.payload.create({
-    collection: 'tax-decisions',
-    data: {
-      customerType: args.taxContext.customerType,
-      resolvedCustomerType: args.taxContext.customerType,
-      customerCountry: args.taxContext.customerCountry,
-      shippingCountry: args.taxContext.shippingCountry,
-      vatValidationStatus: args.taxContext.vatValidationStatus,
-      taxRegime: args.taxContext.taxRegime,
-      vatRate: args.taxContext.vatRate,
-      reasonCode: args.taxContext.reasonCode,
-      decisionVersion: 'stripe-v1',
-      isVatExempt: args.taxContext.isReverseCharge,
-      subtotalGross: args.taxContext.subtotalGross,
-      subtotalNet: args.taxContext.subtotalNet,
-      shippingGross: args.taxContext.shippingGross,
-      shippingNet: args.taxContext.shippingNet,
-      taxAmount: args.taxContext.taxAmount,
-      total: args.taxContext.total,
-      stripeCalculationID: args.taxContext.taxCalculationID,
-      taxBehavior: args.taxContext.taxBehavior,
-      isReverseCharge: args.taxContext.isReverseCharge,
-      ossRegistrationStatus: args.taxContext.ossRegistrationStatus,
-      taxClassification: args.taxContext.classification,
-      taxProvider: 'stripe',
-      taxProviderVersion: '2025-03-31.basil',
-    },
-  })
-}
-
 export const stripeTaxAdapter = (args: StripeTaxAdapterArgs): PaymentAdapter => {
   const label = args.label || 'Stripe Card'
   const stripeSyncV2Enabled = process.env.STRIPE_SYNC_V2 === 'true'
@@ -606,10 +572,6 @@ export const stripeTaxAdapter = (args: StripeTaxAdapterArgs): PaymentAdapter => 
 
       const taxContext = buildTaxContext({ taxCalculation })
       const fiscalSnapshot = buildFiscalSnapshot({ taxCalculation })
-      const taxDecisionDoc = await createTaxDecisionDoc({
-        payload,
-        taxContext,
-      })
 
       const flattenedCart = flattenCart(cart.items as unknown[])
 
@@ -625,7 +587,6 @@ export const stripeTaxAdapter = (args: StripeTaxAdapterArgs): PaymentAdapter => 
         cartID: String(cart.id),
         cartItemsSnapshot: JSON.stringify(flattenedCart),
         shippingAddress: JSON.stringify(shippingAddress || billingAddress || {}),
-        taxDecisionID: String(taxDecisionDoc.id),
         tax_calculation_id: taxCalculation.calculationId,
         taxCalculationID: taxCalculation.calculationId,
         tax_amount: String(taxCalculation.taxAmount),
@@ -722,7 +683,6 @@ export const stripeTaxAdapter = (args: StripeTaxAdapterArgs): PaymentAdapter => 
             },
             taxContext,
             fiscalSnapshot,
-            taxDecision: taxDecisionDoc.id,
             stripeTaxCalculationID: taxCalculation.calculationId,
             paymentStatus: 'requires_payment',
           },
@@ -745,7 +705,6 @@ export const stripeTaxAdapter = (args: StripeTaxAdapterArgs): PaymentAdapter => 
             },
             taxContext,
             fiscalSnapshot,
-            taxDecision: taxDecisionDoc.id,
             stripeTaxCalculationID: taxCalculation.calculationId,
             paymentStatus: 'requires_payment',
           },
@@ -756,7 +715,6 @@ export const stripeTaxAdapter = (args: StripeTaxAdapterArgs): PaymentAdapter => 
         clientSecret: paymentIntent.client_secret || '',
         message: 'Payment initiated successfully',
         paymentIntentID: paymentIntent.id,
-        taxDecisionID: taxDecisionDoc.id,
         transactionID: transaction.id,
         total: taxCalculation.totalAmount,
         tax: {

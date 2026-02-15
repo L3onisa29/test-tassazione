@@ -69,29 +69,6 @@ export const calculateAndStoreTaxDecision = async (args: {
     vatNumber: customerContext.vatNumber,
   })
 
-  const taxDecisionDoc = await args.payload.create({
-    collection: 'tax-decisions',
-    data: {
-      customerType: customerContext.customerType,
-      customerCountry,
-      shippingCountry,
-      taxRegime: classification.regime,
-      vatValidationStatus: customerContext.vatValidationStatus,
-      vatRate: taxDecision.vatRate,
-      reasonCode: taxDecision.reasonCode,
-      decisionVersion: 'v2',
-      customerProfile: customerContext.customerProfileID,
-      resolvedCustomerType: taxDecision.resolvedCustomerType,
-      isVatExempt: taxDecision.isVatExempt,
-      subtotalGross: taxDecision.subtotalGross,
-      subtotalNet: taxDecision.subtotalNet,
-      shippingGross: taxDecision.shippingGross,
-      shippingNet: taxDecision.shippingNet,
-      taxAmount: taxDecision.taxAmount,
-      total: taxDecision.total,
-    },
-  })
-
   const resolvedTaxContext = {
     customerType: taxDecision.resolvedCustomerType,
     taxRegime: classification.regime,
@@ -122,7 +99,6 @@ export const calculateAndStoreTaxDecision = async (args: {
   return {
     customerContext,
     taxDecision,
-    taxDecisionDoc,
     resolvedTaxContext,
     fiscalSnapshot,
   }

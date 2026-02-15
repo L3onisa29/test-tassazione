@@ -11,7 +11,7 @@ export const StripeEvents: CollectionConfig = {
     update: adminOnly,
   },
   admin: {
-    group: 'Commerce',
+    group: 'Ecommerce',
     useAsTitle: 'eventID',
     defaultColumns: ['eventID', 'type', 'status', 'processedAt', 'createdAt'],
   },

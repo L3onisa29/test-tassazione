@@ -5,7 +5,7 @@ export const Exports: CollectionConfig = {
   slug: 'exports',
   admin: {
     defaultColumns: ['type', 'rowsCount', 'filePath', 'generatedBy', 'generatedAt'],
-    group: 'Commerce',
+    group: 'Ecommerce',
     useAsTitle: 'filePath',
   },
   access: {

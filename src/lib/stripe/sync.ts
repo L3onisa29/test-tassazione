@@ -311,7 +311,6 @@ const createOrderFromPaymentIntent = async (args: {
       shippingAddress,
       status: 'processing',
       transactions: [args.transaction.id],
-      taxDecision: toNumericID(args.paymentIntent.metadata.taxDecisionID) || toNumericID(args.transaction.taxDecision),
       taxContext: args.transaction.taxContext,
       fiscalSnapshot: args.transaction.fiscalSnapshot,
       paymentStatus: 'paid',

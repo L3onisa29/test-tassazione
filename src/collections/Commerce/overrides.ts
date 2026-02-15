@@ -7,7 +7,6 @@ import {
   createPaymentStatusField,
   createStripeTaxFields,
   createTaxContextField,
-  createTaxDecisionField,
 } from '@/collections/Commerce/taxFields'
 
 type AddressFieldsOverride = (args: { defaultFields: Field[] }) => Field[]
@@ -88,7 +87,6 @@ export const ordersCollectionOverride: CollectionOverride = ({ defaultCollection
           { label: 'Bank Transfer', value: 'bank_transfer' },
         ],
       },
-      createTaxDecisionField(),
       createTaxContextField(),
       {
         name: 'stripePaymentIntentID',
@@ -129,7 +127,6 @@ export const transactionsCollectionOverride: CollectionOverride = ({ defaultColl
     fields: [
       ...defaultCollection.fields,
       createPaymentStatusField(),
-      createTaxDecisionField(),
       createTaxContextField(),
       ...createStripeTaxFields(),
       createFiscalSnapshotField(),

@@ -18,12 +18,6 @@ export const createPaymentStatusField = (): Field => ({
   ],
 })
 
-export const createTaxDecisionField = (): Field => ({
-  name: 'taxDecision',
-  type: 'relationship',
-  relationTo: 'tax-decisions',
-})
-
 export const createTaxContextField = (): Field => ({
   name: 'taxContext',
   type: 'group',

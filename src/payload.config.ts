@@ -19,7 +19,6 @@ import { AuditLogs } from '@/collections/Commerce/AuditLogs'
 import { CustomerProfiles } from '@/collections/Commerce/CustomerProfiles'
 import { Exports } from '@/collections/Commerce/Exports'
 import { StripeEvents } from '@/collections/Commerce/StripeEvents'
-import { TaxDecisions } from '@/collections/Commerce/TaxDecisions'
 import { Media } from '@/collections/Media'
 import { Pages } from '@/collections/Pages'
 import { Users } from '@/collections/Users'
@@ -45,7 +44,6 @@ export default buildConfig({
   collections: [
     Users,
     CustomerProfiles,
-    TaxDecisions,
     StripeEvents,
     AuditLogs,
     Exports,
