@@ -36,6 +36,7 @@ export const logTaxOverrideAudit: CollectionAfterChangeHook = async ({ doc, prev
 
   await req.payload.create({
     collection: 'audit-logs',
+    req,
     data: {
       entityType: 'order',
       entityID: String(doc.id),

@@ -9,7 +9,11 @@
     "backfill:billing-profiles": "cross-env NODE_OPTIONS=--no-deprecation tsx src/scripts/backfillBillingProfiles.ts",
     "backfill:fiscal-snapshots": "cross-env NODE_OPTIONS=--no-deprecation tsx src/scripts/backfillFiscalSnapshots.ts",
     "backfill:prices-gross": "cross-env NODE_OPTIONS=--no-deprecation tsx src/scripts/backfillPricesGross.ts",
+    "backfill:tax-transactions": "cross-env NODE_OPTIONS=--no-deprecation tsx src/scripts/backfillTaxTransactions.ts",
     "dev": "cross-env NODE_OPTIONS=--no-deprecation next dev -p 3030",
+    "db:generate": "drizzle-kit generate --config=drizzle.config.ts",
+    "db:migrate": "cross-env NODE_OPTIONS=--no-deprecation tsx src/db/migrate.ts",
+    "db:studio": "drizzle-kit studio --config=drizzle.config.ts",
     "dev:prod": "cross-env NODE_OPTIONS=--no-deprecation rm -rf .next && pnpm build && pnpm start",
     "generate:importmap": "cross-env NODE_OPTIONS=--no-deprecation payload generate:importmap",
     "generate:types": "cross-env NODE_OPTIONS=--no-deprecation payload generate:types",
@@ -26,6 +30,7 @@
   },
   "dependencies": {
     "@payloadcms/admin-bar": "3.76.0",
+    "@payloadcms/db-sqlite": "3.76.0",
     "@payloadcms/email-nodemailer": "3.76.0",
     "@payloadcms/live-preview-react": "3.76.0",
     "@payloadcms/next": "3.76.0",
@@ -43,11 +48,14 @@
     "@radix-ui/react-slot": "^1.1.2",
     "@stripe/react-stripe-js": "^3",
     "@stripe/stripe-js": "^4.0.0",
+    "better-sqlite3": "^12.6.2",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.0",
     "cross-env": "^7.0.3",
     "date-fns": "^4.1.0",
     "dotenv": "^8.2.0",
+    "drizzle-kit": "^0.31.9",
+    "drizzle-orm": "^0.45.1",
     "embla-carousel-auto-scroll": "^8.1.5",
     "embla-carousel-react": "^8.5.2",
     "geist": "^1.3.0",
@@ -65,8 +73,7 @@
     "sharp": "0.34.2",
     "sonner": "^1.7.2",
     "stripe": "18.5.0",
-    "tailwind-merge": "^3.4.0",
-    "@payloadcms/db-sqlite": "3.76.0"
+    "tailwind-merge": "^3.4.0"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
@@ -75,6 +82,7 @@
     "@tailwindcss/postcss": "4.1.18",
     "@tailwindcss/typography": "^0.5.19",
     "@testing-library/react": "16.3.0",
+    "@types/better-sqlite3": "^7.6.13",
     "@types/jsonwebtoken": "^9.0.7",
     "@types/node": "22.19.9",
     "@types/react": "19.2.9",
@@ -105,7 +113,8 @@
   },
   "pnpm": {
     "onlyBuiltDependencies": [
-      "sharp"
+      "sharp",
+      "better-sqlite3"
     ]
   }
 }

@@ -1,0 +1,35 @@
+import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+
+export const taxTransactions = sqliteTable(
+  'tax_transactions',
+  {
+    id: text('id').primaryKey(),
+    stripePaymentIntentID: text('stripe_payment_intent_id').notNull(),
+    stripeChargeID: text('stripe_charge_id'),
+    stripeRefundID: text('stripe_refund_id'),
+    eventType: text('event_type').notNull().default('payment_succeeded'),
+    taxRegime: text('tax_regime').notNull(),
+    customerCountry: text('customer_country'),
+    customerVatID: text('customer_vat_id'),
+    isB2B: integer('is_b2b', { mode: 'boolean' }).notNull().default(false),
+    subtotalAmountCents: integer('subtotal_amount_cents').notNull().default(0),
+    taxAmountCents: integer('tax_amount_cents').notNull().default(0),
+    totalAmountCents: integer('total_amount_cents').notNull().default(0),
+    taxRatePercent: real('tax_rate_percent').notNull().default(0),
+    taxCode: text('tax_code'),
+    ossCountryCode: text('oss_country_code'),
+    vatValidatedAt: text('vat_validated_at'),
+    vatValidationProvider: text('vat_validation_provider'),
+    vatValidationStatus: text('vat_validation_status'),
+    vatValidationResponse: text('vat_validation_response'),
+    classificationSnapshot: text('classification_snapshot'),
+    stripeCreatedAt: text('stripe_created_at'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => ({
+    idxTaxRegime: index('idx_tax_regime').on(table.taxRegime),
+    idxOssQuarter: index('idx_oss_quarter').on(table.ossCountryCode, table.createdAt),
+    idxReverseValidation: index('idx_reverse_validation').on(table.taxRegime, table.vatValidatedAt),
+    idxPaymentIntent: index('idx_tax_payment_intent').on(table.stripePaymentIntentID),
+  }),
+)

@@ -37,6 +37,7 @@ describe('stripeTax service (mock mode)', () => {
 
     expect(result.isReverseCharge).toBe(false)
     expect(result.taxBehavior).toBe('inclusive')
+    expect(result.taxRegime).toBe('domestic')
     expect(result.totalAmount).toBe(12200)
     expect(result.taxAmount).toBe(2200)
     expect(result.netAmount).toBe(10000)
@@ -74,6 +75,7 @@ describe('stripeTax service (mock mode)', () => {
     })
 
     expect(result.isReverseCharge).toBe(true)
+    expect(result.taxRegime).toBe('reverse_charge')
     expect(result.taxBehavior).toBe('exclusive')
     expect(result.taxRate).toBe(0)
     expect(result.taxAmount).toBe(0)
@@ -104,9 +106,45 @@ describe('stripeTax service (mock mode)', () => {
 
     expect(result.isReverseCharge).toBe(false)
     expect(result.taxBehavior).toBe('exclusive')
+    expect(result.taxRegime).toBe('export')
     expect(result.taxRate).toBe(0)
     expect(result.taxAmount).toBe(0)
     expect(result.totalAmount).toBe(10000)
     expect(result.netAmount).toBe(10000)
+  })
+
+  it('blocks OSS if registration is missing (strict mode)', async () => {
+    payloadMock.find.mockResolvedValue({
+      docs: [
+        {
+          id: 4,
+          customerType: 'B2C',
+          countryCode: 'IT',
+          vatValidationStatus: 'not_checked',
+        },
+      ],
+    })
+
+    await expect(
+      calculateStripeTaxForCart({
+        payload: payloadMock as never,
+        user: { id: 4 } as never,
+        currency: 'EUR',
+        items: [{ amount: 12200, quantity: 1 }],
+        billingAddress: { country: 'IT' },
+        shippingAddress: { country: 'FR' },
+        shippingCostCents: 0,
+        stripe: {
+          tax: {
+            registrations: {
+              list: vi.fn().mockResolvedValue({
+                data: [],
+                has_more: false,
+              }),
+            },
+          },
+        } as never,
+      }),
+    ).rejects.toThrow('Tax registration missing for OSS destination FR.')
   })
 })

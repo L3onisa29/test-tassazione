@@ -117,7 +117,8 @@ export const plugins: Plugin[] = [
       paymentMethods: [
         stripeTaxAdapter({
           secretKey: process.env.STRIPE_SECRET_KEY!,
-          webhookSecret: process.env.STRIPE_WEBHOOKS_SIGNING_SECRET!,
+          webhookSecret:
+            process.env.STRIPE_WEBHOOKS_SIGNING_SECRET || process.env.STRIPE_WEBHOOK_SECRET || '',
         }),
         bankTransferAdapter(),
       ],

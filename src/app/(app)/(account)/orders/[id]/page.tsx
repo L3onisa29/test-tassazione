@@ -77,6 +77,7 @@ export default async function Order({ params, searchParams }: PageProps) {
         customerEmail: true,
         customer: true,
         status: true,
+        paymentStatus: true,
         createdAt: true,
         updatedAt: true,
         shippingAddress: true,
@@ -149,6 +150,21 @@ export default async function Order({ params, searchParams }: PageProps) {
             <div className="grow max-w-1/3">
               <p className="font-mono uppercase text-primary/50 mb-1 text-sm">Status</p>
               <OrderStatus className="text-sm" status={order.status} />
+            </div>
+          )}
+
+          {order.paymentStatus && (
+            <div className="grow max-w-1/3">
+              <p className="font-mono uppercase text-primary/50 mb-1 text-sm">Payment</p>
+              <p className="text-sm uppercase tracking-widest">
+                {order.paymentStatus === 'paid'
+                  ? 'Paid'
+                  : order.paymentStatus === 'failed'
+                    ? 'Failed'
+                    : order.paymentStatus === 'pending_bank_transfer'
+                      ? 'Pending bank transfer'
+                      : 'Requires payment'}
+              </p>
             </div>
           )}
         </div>

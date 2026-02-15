@@ -1,4 +1,5 @@
 import { calculateStripeTaxForCart } from '@/lib/tax/stripeTax'
+import { writeRefundTaxRecord } from '@/lib/tax/persistence'
 import {
   getStripeClient,
   markStripeEvent,
@@ -15,7 +16,7 @@ type StripeTaxAdapterArgs = PaymentAdapterArgs & {
   appInfo?: Stripe.AppInfo
   label?: string
   secretKey: string
-  webhookSecret: string
+  webhookSecret: string | string[]
   webhooks?: {
     checkoutCompleted?: (args: { event: Stripe.Event; stripe: Stripe }) => Promise<void>
     paymentIntentSucceeded?: (args: {
@@ -38,6 +39,7 @@ type TaxContext = {
   customerType: 'B2B' | 'B2C'
   customerCountry: string
   shippingCountry: string
+  taxRegime: 'domestic' | 'oss' | 'reverse_charge' | 'export'
   vatValidationStatus: 'valid' | 'invalid' | 'not_checked' | 'error'
   vatRate: number
   reasonCode: string
@@ -49,6 +51,8 @@ type TaxContext = {
   total: number
   isReverseCharge: boolean
   taxBehavior: 'exclusive' | 'inclusive'
+  ossRegistrationStatus: 'active' | 'missing' | 'unchecked' | 'not_applicable'
+  classification: Record<string, unknown>
   taxCalculationID: string
   taxTransactionID?: string
 }
@@ -95,6 +99,11 @@ const buildStripeClient = (args: StripeTaxAdapterArgs): Stripe => {
   })
 }
 
+const resolveWebhookSecrets = (webhookSecret: StripeTaxAdapterArgs['webhookSecret']): string[] => {
+  const values = Array.isArray(webhookSecret) ? webhookSecret : webhookSecret.split(',')
+  return values.map((value) => value.trim()).filter(Boolean)
+}
+
 const toStringID = (value: unknown): string | undefined => {
   if (typeof value === 'string') return value
   if (typeof value === 'number') return String(value)
@@ -120,6 +129,14 @@ const toNumericID = (value: unknown): number | undefined => {
   if (typeof value === 'string') {
     const parsed = Number(value)
     if (Number.isFinite(parsed)) return parsed
+  }
+  if (value && typeof value === 'object' && 'id' in value) {
+    const nested = (value as { id?: string | number | null }).id
+    if (typeof nested === 'number' && Number.isFinite(nested)) return nested
+    if (typeof nested === 'string') {
+      const parsed = Number(nested)
+      if (Number.isFinite(parsed)) return parsed
+    }
   }
   return undefined
 }
@@ -169,17 +186,64 @@ const findTransactionByPaymentIntentID = async (args: {
   return result.docs[0] as Record<string, any> | undefined
 }
 
+const updateTransactionAndOrderState = async (args: {
+  ordersSlug: string
+  paymentIntentID: string
+  payload: Parameters<NonNullable<Endpoint['handler']>>[0]['payload']
+  transactionPaymentStatus: 'failed' | 'paid' | 'pending_bank_transfer' | 'requires_payment'
+  transactionStatus: 'cancelled' | 'failed' | 'pending' | 'refunded' | 'succeeded'
+  transactionsSlug: string
+  orderPaymentStatus?: 'failed' | 'paid' | 'pending_bank_transfer' | 'requires_payment'
+  orderStatus?: 'cancelled' | 'completed' | 'processing' | 'refunded'
+}) => {
+  const transaction = await findTransactionByPaymentIntentID({
+    payload: args.payload,
+    paymentIntentID: args.paymentIntentID,
+    transactionsSlug: args.transactionsSlug,
+  })
+
+  if (!transaction) return
+
+  await args.payload.update({
+    collection: args.transactionsSlug as any,
+    id: transaction.id,
+    data: {
+      paymentStatus: args.transactionPaymentStatus,
+      status: args.transactionStatus,
+    },
+  })
+
+  if (!transaction.order) return
+
+  const orderID = toNumericID(transaction.order)
+  if (!orderID) return
+
+  await args.payload.update({
+    collection: args.ordersSlug as any,
+    id: orderID,
+    data: {
+      ...(args.orderPaymentStatus ? { paymentStatus: args.orderPaymentStatus } : {}),
+      ...(args.orderStatus ? { status: args.orderStatus } : {}),
+    },
+  })
+}
+
 const buildTaxContext = (args: {
   taxCalculation: Awaited<ReturnType<typeof calculateStripeTaxForCart>>
 }): TaxContext => {
   const reasonCode = args.taxCalculation.isReverseCharge
     ? 'EU_B2B_REVERSE_CHARGE'
-    : 'STRIPE_TAX_CALCULATION'
+    : args.taxCalculation.taxRegime === 'oss'
+      ? 'EU_B2C_OSS'
+      : args.taxCalculation.taxRegime === 'export'
+        ? 'EXPORT_NO_VAT'
+        : 'STRIPE_TAX_CALCULATION'
 
   return {
     customerType: args.taxCalculation.customerType,
     customerCountry: args.taxCalculation.customerCountry,
     shippingCountry: args.taxCalculation.shippingCountry,
+    taxRegime: args.taxCalculation.taxRegime,
     vatValidationStatus: args.taxCalculation.vatValidationStatus,
     vatRate: args.taxCalculation.taxRate,
     reasonCode,
@@ -191,6 +255,8 @@ const buildTaxContext = (args: {
     total: args.taxCalculation.totalAmount,
     isReverseCharge: args.taxCalculation.isReverseCharge,
     taxBehavior: args.taxCalculation.taxBehavior,
+    ossRegistrationStatus: args.taxCalculation.ossRegistrationStatus,
+    classification: args.taxCalculation.classification as Record<string, unknown>,
     taxCalculationID: args.taxCalculation.calculationId,
   }
 }
@@ -222,6 +288,7 @@ const createTaxDecisionDoc = async (args: {
       customerCountry: args.taxContext.customerCountry,
       shippingCountry: args.taxContext.shippingCountry,
       vatValidationStatus: args.taxContext.vatValidationStatus,
+      taxRegime: args.taxContext.taxRegime,
       vatRate: args.taxContext.vatRate,
       reasonCode: args.taxContext.reasonCode,
       decisionVersion: 'stripe-v1',
@@ -235,6 +302,8 @@ const createTaxDecisionDoc = async (args: {
       stripeCalculationID: args.taxContext.taxCalculationID,
       taxBehavior: args.taxContext.taxBehavior,
       isReverseCharge: args.taxContext.isReverseCharge,
+      ossRegistrationStatus: args.taxContext.ossRegistrationStatus,
+      taxClassification: args.taxContext.classification,
       taxProvider: 'stripe',
       taxProviderVersion: '2025-03-31.basil',
     },
@@ -408,12 +477,13 @@ const createOrderFromPaymentIntent = async (args: {
 export const stripeTaxAdapter = (args: StripeTaxAdapterArgs): PaymentAdapter => {
   const label = args.label || 'Stripe Card'
   const stripeSyncV2Enabled = process.env.STRIPE_SYNC_V2 === 'true'
+  const webhookSecrets = resolveWebhookSecrets(args.webhookSecret)
 
   const webhooksEndpoint: Endpoint = {
     method: 'post',
     path: '/webhooks',
     handler: async (req) => {
-      if (!args.webhookSecret || !args.secretKey || !req.text) {
+      if (webhookSecrets.length === 0 || !args.secretKey || !req.text) {
         return Response.json({ received: true })
       }
 
@@ -426,7 +496,21 @@ export const stripeTaxAdapter = (args: StripeTaxAdapterArgs): PaymentAdapter => 
       }
 
       try {
-        const event = stripe.webhooks.constructEvent(rawBody, signature, args.webhookSecret)
+        let event: Stripe.Event | undefined
+        let lastVerificationError: unknown
+
+        for (const webhookSecret of webhookSecrets) {
+          try {
+            event = stripe.webhooks.constructEvent(rawBody, signature, webhookSecret)
+            break
+          } catch (error) {
+            lastVerificationError = error
+          }
+        }
+
+        if (!event) {
+          throw lastVerificationError
+        }
         const paymentIntentID =
           'object' in event.data && event.data.object && 'id' in event.data.object
             ? String((event.data.object as { id?: string }).id || '')
@@ -498,6 +582,64 @@ export const stripeTaxAdapter = (args: StripeTaxAdapterArgs): PaymentAdapter => 
             },
             'Stripe webhook observed event',
           )
+
+          if (event.type === 'payment_intent.payment_failed') {
+            await updateTransactionAndOrderState({
+              ordersSlug: DEFAULT_ORDERS_SLUG,
+              paymentIntentID: paymentIntentID || '',
+              payload: req.payload,
+              transactionPaymentStatus: 'failed',
+              transactionStatus: 'failed',
+              transactionsSlug: DEFAULT_TRANSACTIONS_SLUG,
+              orderPaymentStatus: 'failed',
+              orderStatus: 'cancelled',
+            })
+          }
+
+          if (event.type === 'charge.refunded') {
+            const chargeObject = event.data.object as Stripe.Charge
+            const refund = chargeObject.refunds?.data?.[0]
+            const refundedPaymentIntentID =
+              typeof chargeObject.payment_intent === 'string'
+                ? chargeObject.payment_intent
+                : chargeObject.payment_intent?.id
+
+            if (refund) {
+              await writeRefundTaxRecord({
+                refund,
+                paymentIntentID: refundedPaymentIntentID,
+                taxRegime: chargeObject.metadata?.tax_regime,
+                taxAmountRefundedCents: Number(chargeObject.metadata?.tax_amount_refunded || 0),
+                customerCountry: chargeObject.metadata?.customer_country,
+              })
+            }
+
+            if (refundedPaymentIntentID) {
+              await updateTransactionAndOrderState({
+                ordersSlug: DEFAULT_ORDERS_SLUG,
+                paymentIntentID: refundedPaymentIntentID,
+                payload: req.payload,
+                transactionPaymentStatus: 'failed',
+                transactionStatus: 'refunded',
+                transactionsSlug: DEFAULT_TRANSACTIONS_SLUG,
+                orderPaymentStatus: 'failed',
+                orderStatus: 'refunded',
+              })
+            }
+          }
+        }
+
+        if (event.type === 'payment_intent.canceled') {
+          await updateTransactionAndOrderState({
+            ordersSlug: DEFAULT_ORDERS_SLUG,
+            paymentIntentID: paymentIntentID || '',
+            payload: req.payload,
+            transactionPaymentStatus: 'failed',
+            transactionStatus: 'cancelled',
+            transactionsSlug: DEFAULT_TRANSACTIONS_SLUG,
+            orderPaymentStatus: 'failed',
+            orderStatus: 'cancelled',
+          })
         }
 
         if (stripeSyncV2Enabled) {
@@ -533,7 +675,13 @@ export const stripeTaxAdapter = (args: StripeTaxAdapterArgs): PaymentAdapter => 
             type: 'unknown',
           })
         }
-        req.payload.logger.error({ err: error }, 'Stripe webhook signature verification failed')
+        req.payload.logger.error(
+          {
+            configuredWebhookSecrets: webhookSecrets.length,
+            err: error,
+          },
+          'Stripe webhook signature verification failed',
+        )
         return Response.json({ error: 'Invalid Stripe webhook signature' }, { status: 400 })
       }
 
@@ -628,6 +776,20 @@ export const stripeTaxAdapter = (args: StripeTaxAdapterArgs): PaymentAdapter => 
         tax_rate: String(taxCalculation.taxRate),
         taxRate: String(taxCalculation.taxRate),
         is_reverse_charge: String(taxCalculation.isReverseCharge),
+        tax_regime: taxCalculation.taxRegime,
+        customer_country: taxCalculation.customerCountry,
+        shipping_country: taxCalculation.shippingCountry,
+        vat_number: taxCalculation.vatNumber || '',
+        vat_validation_status: taxCalculation.vatValidationStatus,
+        vat_validated_at: new Date().toISOString(),
+        vat_validation_provider: 'profile_or_api',
+        vat_validation_response: JSON.stringify({
+          status: taxCalculation.vatValidationStatus,
+          vatNumber: taxCalculation.vatNumber,
+        }),
+        tax_code_summary: taxCalculation.lineItems.map((item) => item.tax_code || '').join(','),
+        tax_classification: JSON.stringify(taxCalculation.classification),
+        oss_registration_status: taxCalculation.ossRegistrationStatus,
         taxBehavior: taxCalculation.taxBehavior,
         order_id: '',
       }
@@ -741,12 +903,20 @@ export const stripeTaxAdapter = (args: StripeTaxAdapterArgs): PaymentAdapter => 
         transactionID: transaction.id,
         total: taxCalculation.totalAmount,
         tax: {
+          regime: taxCalculation.taxRegime,
           calculationId: taxCalculation.calculationId,
           totalAmount: taxCalculation.totalAmount,
           netAmount: taxCalculation.netAmount,
           taxAmount: taxCalculation.taxAmount,
           taxRate: taxCalculation.taxRate,
           isReverseCharge: taxCalculation.isReverseCharge,
+          classification: taxCalculation.classification,
+          ossRegistrationStatus: taxCalculation.ossRegistrationStatus,
+          validation: {
+            status: taxCalculation.vatValidationStatus,
+            vatNumber: taxCalculation.vatNumber,
+          },
+          persistenceStatus: 'pending_webhook',
           taxBehavior: taxCalculation.taxBehavior,
           subtotalGross: taxCalculation.subtotalGross,
           subtotalNet: taxCalculation.subtotalNet,

@@ -1,6 +1,13 @@
 import { getCustomerTaxContext, type CustomerTaxContext } from '@/lib/tax/context'
 import { isEUCountry } from '@/lib/tax/euCountries'
 import { STANDARD_ITALIAN_VAT_RATE } from '@/lib/tax/engine'
+import { verifyOSSRegistration, type OSSRegistrationStatus } from '@/lib/tax/ossRegistrations'
+import {
+  classifyTransaction,
+  normalizeVatNumber,
+  type TaxClassificationResult,
+  type TaxRegime,
+} from '@/lib/tax/regimes'
 import type { Payload, TypedUser } from 'payload'
 import Stripe from 'stripe'
 
@@ -44,6 +51,9 @@ export type StripeTaxCalculationOutput = {
   taxRate: number
   taxBehavior: 'exclusive' | 'inclusive'
   isReverseCharge: boolean
+  taxRegime: TaxRegime
+  classification: TaxClassificationResult
+  ossRegistrationStatus: OSSRegistrationStatus
   customerCountry: string
   shippingCountry: string
   customerType: 'B2B' | 'B2C'
@@ -122,14 +132,8 @@ const normalizeTaxCode = (value?: string | null): string | undefined => {
   return normalized
 }
 
-const sanitizeVatNumber = (vatNumber?: string): string | undefined => {
-  if (!vatNumber) return undefined
-  const normalized = vatNumber.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()
-  return normalized || undefined
-}
-
 const formatEuVatID = (customerCountry: string, vatNumber?: string): string | undefined => {
-  const normalizedVat = sanitizeVatNumber(vatNumber)
+  const normalizedVat = normalizeVatNumber(vatNumber)
   if (!normalizedVat) return undefined
 
   if (normalizedVat.startsWith(customerCountry)) {
@@ -146,7 +150,7 @@ const isReverseChargeEligible = (args: {
 }): boolean => {
   if (args.customerContext.customerType !== 'B2B') return false
   if (args.customerContext.vatValidationStatus !== 'valid') return false
-  if (!sanitizeVatNumber(args.customerContext.vatNumber)) return false
+  if (!normalizeVatNumber(args.customerContext.vatNumber || undefined)) return false
 
   const customerCountry = normalizeCountryCode(args.customerCountry)
   const shippingCountry = normalizeCountryCode(args.shippingCountry)
@@ -302,24 +306,17 @@ const toStripeAddress = (address?: AddressLike): Stripe.Tax.CalculationCreatePar
   }
 }
 
+const shouldSkipVAT = (taxRegime: TaxRegime): boolean => {
+  return taxRegime === 'reverse_charge' || taxRegime === 'export'
+}
+
 const mockStripeTaxCalculation = async (args: {
   defaultTaxCode: string
-  customerContext: CustomerTaxContext
-  customerCountry: string
-  shippingCountry: string
+  taxRegime: TaxRegime
   resolvedLineItems: ResolvedLineItem[]
   shippingCostCents: number
 }) => {
-  const isReverseCharge = isReverseChargeEligible({
-    customerContext: args.customerContext,
-    customerCountry: args.customerCountry,
-    shippingCountry: args.shippingCountry,
-  })
-  const isExportOutsideEU =
-    normalizeCountryCode(args.shippingCountry) !== ITALY_COUNTRY_CODE &&
-    !isEUCountry(args.shippingCountry)
-  const noVatPricing = isReverseCharge || isExportOutsideEU
-
+  const noVatPricing = shouldSkipVAT(args.taxRegime)
   const taxBehavior: 'exclusive' | 'inclusive' = noVatPricing ? 'exclusive' : 'inclusive'
   const shippingGross = roundMoney(args.shippingCostCents)
   const shippingNet = noVatPricing ? grossToNetAtDefaultRate(shippingGross) : shippingGross
@@ -330,7 +327,7 @@ const mockStripeTaxCalculation = async (args: {
   const subtotalNet = roundMoney(args.resolvedLineItems.reduce((acc, item) => acc + item.amountNet, 0))
 
   const totalAmount = noVatPricing ? subtotalNet + shippingNet : subtotalGross + shippingGross
-  const netAmount = noVatPricing ? subtotalNet + shippingNet : subtotalNet + shippingNet
+  const netAmount = subtotalNet + shippingNet
   const taxAmount = noVatPricing ? 0 : totalAmount - netAmount
 
   const lineItems = args.resolvedLineItems.map((item) => ({
@@ -346,9 +343,8 @@ const mockStripeTaxCalculation = async (args: {
     totalAmount: roundMoney(totalAmount),
     netAmount: roundMoney(netAmount),
     taxAmount: roundMoney(taxAmount),
-    taxRate: isReverseCharge || isExportOutsideEU ? 0 : STANDARD_ITALIAN_VAT_RATE,
+    taxRate: noVatPricing ? 0 : STANDARD_ITALIAN_VAT_RATE,
     taxBehavior,
-    isReverseCharge,
     lineItems,
     subtotalGross,
     subtotalNet: roundMoney(netAmount - shippingNet),
@@ -379,6 +375,37 @@ export const calculateStripeTaxForCart = async (
     throw new Error('Shipping country is required to calculate tax.')
   }
 
+  const reverseChargeEligible = isReverseChargeEligible({
+    customerContext,
+    customerCountry,
+    shippingCountry,
+  })
+
+  const classification = classifyTransaction({
+    customerCountry,
+    shippingCountry,
+    customerType: customerContext.customerType,
+    vatValidationStatus: reverseChargeEligible ? 'valid' : customerContext.vatValidationStatus,
+    vatNumber: customerContext.vatNumber,
+  })
+
+  const taxRegime = classification.regime
+  const noVatPricing = shouldSkipVAT(taxRegime)
+  const isReverseCharge = taxRegime === 'reverse_charge'
+
+  let ossRegistrationStatus: OSSRegistrationStatus = taxRegime === 'oss' ? 'unchecked' : 'not_applicable'
+
+  if (taxRegime === 'oss') {
+    ossRegistrationStatus = await verifyOSSRegistration({
+      stripe: args.stripe,
+      countryCode: shippingCountry,
+    })
+
+    if (ossRegistrationStatus === 'missing') {
+      throw new Error(`Tax registration missing for OSS destination ${shippingCountry}.`)
+    }
+  }
+
   const resolvedLineItems = await resolveLineItems({
     payload: args.payload,
     items: args.items,
@@ -387,14 +414,6 @@ export const calculateStripeTaxForCart = async (
   })
 
   const subtotalGross = roundMoney(resolvedLineItems.reduce((acc, item) => acc + item.amountGross, 0))
-  const isReverseCharge = isReverseChargeEligible({
-    customerContext,
-    customerCountry,
-    shippingCountry,
-  })
-  const isExportOutsideEU =
-    normalizeCountryCode(shippingCountry) !== ITALY_COUNTRY_CODE && !isEUCountry(shippingCountry)
-  const noVatPricing = isReverseCharge || isExportOutsideEU
   const taxBehavior: 'exclusive' | 'inclusive' = noVatPricing ? 'exclusive' : 'inclusive'
   const shippingGross = shippingCostCents
   const shippingNet = noVatPricing ? grossToNetAtDefaultRate(shippingGross) : shippingGross
@@ -402,9 +421,7 @@ export const calculateStripeTaxForCart = async (
   if (shouldUseMockStripeTax()) {
     const mock = await mockStripeTaxCalculation({
       defaultTaxCode,
-      customerContext,
-      customerCountry,
-      shippingCountry,
+      taxRegime,
       resolvedLineItems,
       shippingCostCents,
     })
@@ -416,7 +433,10 @@ export const calculateStripeTaxForCart = async (
       taxAmount: mock.taxAmount,
       taxRate: mock.taxRate,
       taxBehavior: mock.taxBehavior,
-      isReverseCharge: mock.isReverseCharge,
+      isReverseCharge,
+      taxRegime,
+      classification,
+      ossRegistrationStatus,
       customerCountry,
       shippingCountry,
       customerType: customerContext.customerType,
@@ -485,9 +505,7 @@ export const calculateStripeTaxForCart = async (
     if (stripeCode === 'stripe_tax_inactive' && shouldFallbackWhenStripeTaxInactive()) {
       const mock = await mockStripeTaxCalculation({
         defaultTaxCode,
-        customerContext,
-        customerCountry,
-        shippingCountry,
+        taxRegime,
         resolvedLineItems,
         shippingCostCents,
       })
@@ -499,7 +517,10 @@ export const calculateStripeTaxForCart = async (
         taxAmount: mock.taxAmount,
         taxRate: mock.taxRate,
         taxBehavior: mock.taxBehavior,
-        isReverseCharge: mock.isReverseCharge,
+        isReverseCharge,
+        taxRegime,
+        classification,
+        ossRegistrationStatus,
         customerCountry,
         shippingCountry,
         customerType: customerContext.customerType,
@@ -530,9 +551,7 @@ export const calculateStripeTaxForCart = async (
   if (hasNotCollectingBreakdown && shouldFallbackWhenNotCollecting()) {
     const mock = await mockStripeTaxCalculation({
       defaultTaxCode,
-      customerContext,
-      customerCountry,
-      shippingCountry,
+      taxRegime,
       resolvedLineItems,
       shippingCostCents,
     })
@@ -544,7 +563,10 @@ export const calculateStripeTaxForCart = async (
       taxAmount: mock.taxAmount,
       taxRate: mock.taxRate,
       taxBehavior: mock.taxBehavior,
-      isReverseCharge: mock.isReverseCharge,
+      isReverseCharge,
+      taxRegime,
+      classification,
+      ossRegistrationStatus,
       customerCountry,
       shippingCountry,
       customerType: customerContext.customerType,
@@ -575,6 +597,9 @@ export const calculateStripeTaxForCart = async (
     taxRate,
     taxBehavior,
     isReverseCharge,
+    taxRegime,
+    classification,
+    ossRegistrationStatus,
     customerCountry,
     shippingCountry,
     customerType: customerContext.customerType,

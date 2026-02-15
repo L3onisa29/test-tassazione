@@ -11,6 +11,14 @@ type Props = {
 
 export const OrderItem: React.FC<Props> = ({ order }) => {
   const itemsLabel = order.items?.length === 1 ? 'Item' : 'Items'
+  const paymentStatusLabel =
+    order.paymentStatus === 'paid'
+      ? 'Paid'
+      : order.paymentStatus === 'failed'
+        ? 'Failed'
+        : order.paymentStatus === 'pending_bank_transfer'
+          ? 'Pending bank transfer'
+          : 'Requires payment'
 
   return (
     <div className="bg-card border rounded-lg px-4 py-2 md:px-6 md:py-4 flex flex-col sm:flex-row gap-12 sm:items-center sm:justify-between">
@@ -35,6 +43,12 @@ export const OrderItem: React.FC<Props> = ({ order }) => {
             <>
               <span>•</span>
               <Price as="span" amount={order.amount} currencyCode={order.currency ?? undefined} />
+            </>
+          )}
+          {order.paymentStatus && (
+            <>
+              <span>•</span>
+              <span>Payment: {paymentStatusLabel}</span>
             </>
           )}
         </p>

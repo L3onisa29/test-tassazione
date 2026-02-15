@@ -1,5 +1,6 @@
 import { getCustomerTaxContext } from '@/lib/tax/context'
 import { computeTaxDecision } from '@/lib/tax/engine'
+import { classifyTransaction } from '@/lib/tax/regimes'
 import type { Payload, TypedUser } from 'payload'
 
 type AddressLike = {
@@ -60,6 +61,13 @@ export const calculateAndStoreTaxDecision = async (args: {
     vatValidationStatus: customerContext.vatValidationStatus,
     ...taxInput,
   })
+  const classification = classifyTransaction({
+    customerCountry,
+    shippingCountry,
+    customerType: customerContext.customerType,
+    vatValidationStatus: customerContext.vatValidationStatus,
+    vatNumber: customerContext.vatNumber,
+  })
 
   const taxDecisionDoc = await args.payload.create({
     collection: 'tax-decisions',
@@ -67,6 +75,7 @@ export const calculateAndStoreTaxDecision = async (args: {
       customerType: customerContext.customerType,
       customerCountry,
       shippingCountry,
+      taxRegime: classification.regime,
       vatValidationStatus: customerContext.vatValidationStatus,
       vatRate: taxDecision.vatRate,
       reasonCode: taxDecision.reasonCode,
@@ -85,6 +94,7 @@ export const calculateAndStoreTaxDecision = async (args: {
 
   const resolvedTaxContext = {
     customerType: taxDecision.resolvedCustomerType,
+    taxRegime: classification.regime,
     customerCountry,
     shippingCountry,
     vatValidationStatus: customerContext.vatValidationStatus,

@@ -282,6 +282,7 @@ export interface Order {
   taxDecision?: (number | null) | TaxDecision;
   taxContext?: {
     customerType?: ('B2B' | 'B2C') | null;
+    taxRegime?: ('domestic' | 'oss' | 'reverse_charge' | 'export') | null;
     customerCountry?: string | null;
     shippingCountry?: string | null;
     vatValidationStatus?: ('valid' | 'invalid' | 'not_checked' | 'error') | null;
@@ -294,6 +295,16 @@ export interface Order {
     taxAmount?: number | null;
     total?: number | null;
     isReverseCharge?: boolean | null;
+    ossRegistrationStatus?: ('active' | 'missing' | 'unchecked' | 'not_applicable') | null;
+    classification?:
+      | {
+          [k: string]: unknown;
+        }
+      | unknown[]
+      | string
+      | number
+      | boolean
+      | null;
     taxBehavior?: ('inclusive' | 'exclusive') | null;
     taxCalculationID?: string | null;
     taxTransactionID?: string | null;
@@ -1027,6 +1038,7 @@ export interface Transaction {
   taxDecision?: (number | null) | TaxDecision;
   taxContext?: {
     customerType?: ('B2B' | 'B2C') | null;
+    taxRegime?: ('domestic' | 'oss' | 'reverse_charge' | 'export') | null;
     customerCountry?: string | null;
     shippingCountry?: string | null;
     vatValidationStatus?: ('valid' | 'invalid' | 'not_checked' | 'error') | null;
@@ -1039,6 +1051,16 @@ export interface Transaction {
     taxAmount?: number | null;
     total?: number | null;
     isReverseCharge?: boolean | null;
+    ossRegistrationStatus?: ('active' | 'missing' | 'unchecked' | 'not_applicable') | null;
+    classification?:
+      | {
+          [k: string]: unknown;
+        }
+      | unknown[]
+      | string
+      | number
+      | boolean
+      | null;
     taxBehavior?: ('inclusive' | 'exclusive') | null;
     taxCalculationID?: string | null;
     taxTransactionID?: string | null;
@@ -1092,6 +1114,7 @@ export interface TaxDecision {
   customerProfile?: (number | null) | CustomerProfile;
   customerType: 'B2B' | 'B2C';
   resolvedCustomerType?: ('B2B' | 'B2C') | null;
+  taxRegime: 'domestic' | 'oss' | 'reverse_charge' | 'export';
   customerCountry: string;
   shippingCountry: string;
   vatValidationStatus?: ('valid' | 'invalid' | 'not_checked' | 'error') | null;
@@ -1109,6 +1132,16 @@ export interface TaxDecision {
   stripeTransactionID?: string | null;
   taxBehavior?: ('inclusive' | 'exclusive') | null;
   isReverseCharge?: boolean | null;
+  ossRegistrationStatus?: ('active' | 'missing' | 'unchecked' | 'not_applicable') | null;
+  taxClassification?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
   taxProvider?: string | null;
   taxProviderVersion?: string | null;
   updatedAt: string;
@@ -1622,6 +1655,7 @@ export interface TaxDecisionsSelect<T extends boolean = true> {
   customerProfile?: T;
   customerType?: T;
   resolvedCustomerType?: T;
+  taxRegime?: T;
   customerCountry?: T;
   shippingCountry?: T;
   vatValidationStatus?: T;
@@ -1639,6 +1673,8 @@ export interface TaxDecisionsSelect<T extends boolean = true> {
   stripeTransactionID?: T;
   taxBehavior?: T;
   isReverseCharge?: T;
+  ossRegistrationStatus?: T;
+  taxClassification?: T;
   taxProvider?: T;
   taxProviderVersion?: T;
   updatedAt?: T;
@@ -2235,6 +2271,7 @@ export interface OrdersSelect<T extends boolean = true> {
     | T
     | {
         customerType?: T;
+        taxRegime?: T;
         customerCountry?: T;
         shippingCountry?: T;
         vatValidationStatus?: T;
@@ -2247,6 +2284,8 @@ export interface OrdersSelect<T extends boolean = true> {
         taxAmount?: T;
         total?: T;
         isReverseCharge?: T;
+        ossRegistrationStatus?: T;
+        classification?: T;
         taxBehavior?: T;
         taxCalculationID?: T;
         taxTransactionID?: T;
@@ -2333,6 +2372,7 @@ export interface TransactionsSelect<T extends boolean = true> {
     | T
     | {
         customerType?: T;
+        taxRegime?: T;
         customerCountry?: T;
         shippingCountry?: T;
         vatValidationStatus?: T;
@@ -2345,6 +2385,8 @@ export interface TransactionsSelect<T extends boolean = true> {
         taxAmount?: T;
         total?: T;
         isReverseCharge?: T;
+        ossRegistrationStatus?: T;
+        classification?: T;
         taxBehavior?: T;
         taxCalculationID?: T;
         taxTransactionID?: T;

@@ -6,6 +6,7 @@ export const TaxDecisions: CollectionConfig = {
   admin: {
     group: 'Commerce',
     defaultColumns: [
+      'taxRegime',
       'customerType',
       'resolvedCustomerType',
       'customerCountry',
@@ -43,6 +44,12 @@ export const TaxDecisions: CollectionConfig = {
         { label: 'B2B', value: 'B2B' },
         { label: 'B2C', value: 'B2C' },
       ],
+    },
+    {
+      name: 'taxRegime',
+      type: 'select',
+      required: true,
+      options: ['domestic', 'oss', 'reverse_charge', 'export'],
     },
     {
       name: 'customerCountry',
@@ -125,6 +132,15 @@ export const TaxDecisions: CollectionConfig = {
       name: 'isReverseCharge',
       type: 'checkbox',
       defaultValue: false,
+    },
+    {
+      name: 'ossRegistrationStatus',
+      type: 'select',
+      options: ['active', 'missing', 'unchecked', 'not_applicable'],
+    },
+    {
+      name: 'taxClassification',
+      type: 'json',
     },
     {
       name: 'taxProvider',

@@ -1,4 +1,5 @@
 import { notifyOrderPlaced } from '@/lib/orders/orderNotifications'
+import { writeSucceededPaymentTaxRecord } from '@/lib/tax/persistence'
 import type { Endpoint } from 'payload'
 import Stripe from 'stripe'
 
@@ -53,6 +54,14 @@ const toNumericID = (value: unknown): number | undefined => {
   if (typeof value === 'string') {
     const parsed = Number(value)
     if (Number.isFinite(parsed)) return parsed
+  }
+  if (value && typeof value === 'object' && 'id' in value) {
+    const nested = (value as { id?: string | number | null }).id
+    if (typeof nested === 'number' && Number.isFinite(nested)) return nested
+    if (typeof nested === 'string') {
+      const parsed = Number(nested)
+      if (Number.isFinite(parsed)) return parsed
+    }
   }
   return undefined
 }
@@ -147,13 +156,44 @@ const createOrUpdateTaxTransaction = async (args: {
     return args.transaction.stripeTaxTransactionID
   }
 
-  const taxTransaction = await args.stripe.tax.transactions.createFromCalculation({
-    calculation: calculationID,
-    reference: args.paymentIntent.id,
-    metadata: args.orderID ? { order_id: args.orderID } : undefined,
-  })
+  try {
+    const taxTransaction = await args.stripe.tax.transactions.createFromCalculation({
+      calculation: calculationID,
+      reference: args.paymentIntent.id,
+      metadata: args.orderID ? { order_id: args.orderID } : undefined,
+    })
 
-  return taxTransaction.id
+    return taxTransaction.id
+  } catch (error) {
+    const message = error instanceof Error ? error.message : ''
+    const lower = message.toLowerCase()
+
+    if (lower.includes('already created') || lower.includes('already exists') || lower.includes('duplicate')) {
+      const existingTaxTransactionID = message.match(/\btax_[A-Za-z0-9]+\b/)?.[0]
+      if (existingTaxTransactionID) {
+        args.payload.logger.info(
+          {
+            calculationID,
+            existingTaxTransactionID,
+            paymentIntentID: args.paymentIntent.id,
+          },
+          'Stripe tax transaction already exists, reusing existing ID',
+        )
+        return existingTaxTransactionID
+      }
+
+      args.payload.logger.warn(
+        {
+          calculationID,
+          paymentIntentID: args.paymentIntent.id,
+        },
+        'Stripe tax transaction already exists but ID was not returned by error message',
+      )
+      return undefined
+    }
+
+    throw error
+  }
 }
 
 const createOrderFromPaymentIntent = async (args: {
@@ -261,6 +301,15 @@ export const syncStripePaymentIntent = async (args: SyncStripePaymentIntentArgs)
       paymentIntent.status === 'requires_payment_method' ||
       paymentIntent.status === 'requires_action'
     ) {
+      await args.payload.update({
+        collection: args.transactionsSlug as any,
+        id: transaction.id,
+        data: {
+          paymentStatus: 'failed',
+          status: paymentIntent.status === 'canceled' ? 'cancelled' : 'failed',
+        },
+      })
+
       return {
         message: `PaymentIntent is ${paymentIntent.status}.`,
         paymentIntentID: args.paymentIntentID,
@@ -377,6 +426,18 @@ export const syncStripePaymentIntent = async (args: SyncStripePaymentIntentArgs)
     args.payload.logger.warn(
       { err: error, paymentIntentID: args.paymentIntentID, orderID, transactionID: transaction.id },
       'Tax transaction sync failed after order finalization',
+    )
+  }
+
+  try {
+    await writeSucceededPaymentTaxRecord({
+      paymentIntent,
+      transaction,
+    })
+  } catch (error) {
+    args.payload.logger.warn(
+      { err: error, paymentIntentID: args.paymentIntentID, orderID, transactionID: transaction.id },
+      'Tax SQL persistence failed after order finalization',
     )
   }
 

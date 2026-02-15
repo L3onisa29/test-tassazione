@@ -101,6 +101,7 @@ export const ordersCollectionOverride: CollectionOverride = ({ defaultCollection
         type: 'group',
         fields: [
           { name: 'customerType', type: 'select', options: ['B2B', 'B2C'] },
+          { name: 'taxRegime', type: 'select', options: ['domestic', 'oss', 'reverse_charge', 'export'] },
           { name: 'customerCountry', type: 'text' },
           { name: 'shippingCountry', type: 'text' },
           {
@@ -117,6 +118,8 @@ export const ordersCollectionOverride: CollectionOverride = ({ defaultCollection
           { name: 'taxAmount', type: 'number' },
           { name: 'total', type: 'number' },
           { name: 'isReverseCharge', type: 'checkbox' },
+          { name: 'ossRegistrationStatus', type: 'select', options: ['active', 'missing', 'unchecked', 'not_applicable'] },
+          { name: 'classification', type: 'json' },
           { name: 'taxBehavior', type: 'select', options: ['inclusive', 'exclusive'] },
           { name: 'taxCalculationID', type: 'text' },
           { name: 'taxTransactionID', type: 'text' },
@@ -195,6 +198,7 @@ export const transactionsCollectionOverride: CollectionOverride = ({ defaultColl
         type: 'group',
         fields: [
           { name: 'customerType', type: 'select', options: ['B2B', 'B2C'] },
+          { name: 'taxRegime', type: 'select', options: ['domestic', 'oss', 'reverse_charge', 'export'] },
           { name: 'customerCountry', type: 'text' },
           { name: 'shippingCountry', type: 'text' },
           {
@@ -211,6 +215,8 @@ export const transactionsCollectionOverride: CollectionOverride = ({ defaultColl
           { name: 'taxAmount', type: 'number' },
           { name: 'total', type: 'number' },
           { name: 'isReverseCharge', type: 'checkbox' },
+          { name: 'ossRegistrationStatus', type: 'select', options: ['active', 'missing', 'unchecked', 'not_applicable'] },
+          { name: 'classification', type: 'json' },
           { name: 'taxBehavior', type: 'select', options: ['inclusive', 'exclusive'] },
           { name: 'taxCalculationID', type: 'text' },
           { name: 'taxTransactionID', type: 'text' },

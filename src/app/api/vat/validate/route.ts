@@ -1,7 +1,8 @@
 import configPromise from '@payload-config'
 import { checkRole } from '@/access/utilities'
-import { validateVatNumber } from '@/lib/vat/vies'
+import { validateVatWithProviders } from '@/lib/vat/validator'
 import { getPayload } from 'payload'
+import Stripe from 'stripe'
 import { headers as getHeaders } from 'next/headers'
 
 export async function POST(request: Request): Promise<Response> {
@@ -24,9 +25,18 @@ export async function POST(request: Request): Promise<Response> {
     )
   }
 
-  const validation = await validateVatNumber({
+  const stripe = process.env.STRIPE_SECRET_KEY
+    ? new Stripe(process.env.STRIPE_SECRET_KEY, {
+        // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+        // @ts-ignore - package types only include latest API version literal
+        apiVersion: '2025-03-31.basil',
+      })
+    : undefined
+
+  const validation = await validateVatWithProviders({
     countryCode: body.countryCode,
     vatNumber: body.vatNumber,
+    stripe,
   })
 
   payload.logger.info(
@@ -34,11 +44,15 @@ export async function POST(request: Request): Promise<Response> {
       countryCode: validation.countryCode,
       vatNumber: validation.vatNumber,
       status: validation.status,
+      providerUsed: validation.providerUsed,
+      providerTraceId: validation.providerTraceId,
       error: validation.error,
-      rawApiResponse: validation.rawApiResponse,
+      rawProviderResponse: validation.rawProviderResponse,
     },
     'VAT validation result',
   )
+
+  let evidenceStored = false
 
   if (body.customerProfileID && user) {
     try {
@@ -66,22 +80,35 @@ export async function POST(request: Request): Promise<Response> {
           data: {
             vatNumber: validation.vatNumber,
             vatValidationStatus: validation.status,
-            vatValidationSource: validation.source,
+            vatValidationSource: validation.providerUsed,
             vatCheckedAt: validation.checkedAt,
             billingProfile: {
               ...(profileData.billingProfile || {}),
               vatNumber: validation.vatNumber,
               vatValidationStatus: validation.status,
-              vatValidationSource: validation.source,
+              vatValidationSource: validation.providerUsed,
               vatCheckedAt: validation.checkedAt,
             },
           },
         })
+
+        evidenceStored = true
       }
     } catch (error) {
       payload.logger.warn({ err: error }, 'Unable to persist VAT validation result on profile')
     }
   }
 
-  return Response.json(validation)
+  return Response.json({
+    checkedAt: validation.checkedAt,
+    countryCode: validation.countryCode,
+    vatNumber: validation.vatNumber,
+    normalizedVat: validation.normalizedVat,
+    status: validation.status,
+    isValid: validation.isValid,
+    providerUsed: validation.providerUsed,
+    providerTraceId: validation.providerTraceId,
+    evidenceStored,
+    error: validation.error,
+  })
 }

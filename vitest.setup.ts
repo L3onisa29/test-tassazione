@@ -11,5 +11,5 @@ process.env.DATABASE_URL = `file:${testDBPath}`
 process.env.PAYLOAD_DB_PUSH = 'true'
 
 if (fs.existsSync(testDBPath)) {
-  fs.rmSync(testDBPath)
+  fs.rmSync(testDBPath, { force: true })
 }
