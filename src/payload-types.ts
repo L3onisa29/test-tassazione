@@ -309,6 +309,7 @@ export interface Order {
     taxCalculationID?: string | null;
     taxTransactionID?: string | null;
   };
+  stripePaymentIntentID?: string | null;
   stripeTaxCalculationID?: string | null;
   stripeTaxTransactionID?: string | null;
   fiscalSnapshot?: {
@@ -2290,6 +2291,7 @@ export interface OrdersSelect<T extends boolean = true> {
         taxCalculationID?: T;
         taxTransactionID?: T;
       };
+  stripePaymentIntentID?: T;
   stripeTaxCalculationID?: T;
   stripeTaxTransactionID?: T;
   fiscalSnapshot?:

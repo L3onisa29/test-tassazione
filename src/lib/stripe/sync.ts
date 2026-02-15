@@ -1,4 +1,10 @@
 import { notifyOrderPlaced } from '@/lib/orders/orderNotifications'
+import {
+  isLikelyDuplicateKeyError,
+  safeJSONParse,
+  toNumericID,
+  toStringID,
+} from '@/lib/stripe/utils'
 import { writeSucceededPaymentTaxRecord } from '@/lib/tax/persistence'
 import type { Endpoint } from 'payload'
 import Stripe from 'stripe'
@@ -8,6 +14,11 @@ type FlatCartItem = {
   product?: string | number
   quantity?: number
   variant?: string | number
+  [key: string]: unknown
+}
+
+type OrderDoc = {
+  id: number | string
   [key: string]: unknown
 }
 
@@ -38,40 +49,10 @@ export type SyncResult = {
   transactionID?: number
 }
 
-const toStringID = (value: unknown): string | undefined => {
-  if (typeof value === 'string') return value
-  if (typeof value === 'number') return String(value)
-  if (value && typeof value === 'object' && 'id' in value) {
-    const nested = (value as { id?: string | number | null }).id
-    if (typeof nested === 'string') return nested
-    if (typeof nested === 'number') return String(nested)
-  }
-  return undefined
-}
-
-const toNumericID = (value: unknown): number | undefined => {
-  if (typeof value === 'number' && Number.isFinite(value)) return value
-  if (typeof value === 'string') {
-    const parsed = Number(value)
-    if (Number.isFinite(parsed)) return parsed
-  }
-  if (value && typeof value === 'object' && 'id' in value) {
-    const nested = (value as { id?: string | number | null }).id
-    if (typeof nested === 'number' && Number.isFinite(nested)) return nested
-    if (typeof nested === 'string') {
-      const parsed = Number(nested)
-      if (Number.isFinite(parsed)) return parsed
-    }
-  }
-  return undefined
-}
-
-const safeJSONParse = <T>(value?: string | null): T | undefined => {
-  if (!value) return undefined
-  try {
-    return JSON.parse(value) as T
-  } catch {
-    return undefined
+class OutOfStockError extends Error {
+  constructor(message = 'One or more items in your cart are out of stock.') {
+    super(message)
+    this.name = 'OutOfStockError'
   }
 }
 
@@ -93,9 +74,103 @@ const findTransactionByPaymentIntentID = async (args: {
   return result.docs[0] as Record<string, any> | undefined
 }
 
+const findOrderByPaymentIntentID = async (args: {
+  ordersSlug: string
+  payload: Parameters<NonNullable<Endpoint['handler']>>[0]['payload']
+  paymentIntentID: string
+}) => {
+  const result = await args.payload.find({
+    collection: args.ordersSlug as any,
+    where: {
+      stripePaymentIntentID: {
+        equals: args.paymentIntentID,
+      },
+    },
+    limit: 1,
+  })
+
+  return result.docs[0] as OrderDoc | undefined
+}
+
+const syncTransactionOrderLink = async (args: {
+  orderID: string | number
+  payload: Parameters<NonNullable<Endpoint['handler']>>[0]['payload']
+  req: Parameters<NonNullable<Endpoint['handler']>>[0]
+  transaction: Record<string, any>
+  transactionsSlug: string
+}) => {
+  await args.payload.update({
+    collection: args.transactionsSlug as any,
+    id: args.transaction.id,
+    req: args.req,
+    data: {
+      order: args.orderID,
+      status: 'succeeded',
+      paymentStatus: 'paid',
+    },
+  })
+}
+
+const ensureInventoryAvailable = async (args: {
+  items: FlatCartItem[]
+  payload: Parameters<NonNullable<Endpoint['handler']>>[0]['payload']
+}) => {
+  for (const item of args.items) {
+    const quantity = Number(item.quantity || 0)
+    if (!quantity || quantity <= 0) continue
+
+    if (item.variant) {
+      const variantID = toStringID(item.variant)
+      if (!variantID) continue
+
+      try {
+        const variant = (await args.payload.findByID({
+          collection: 'variants' as any,
+          id: variantID,
+          depth: 0,
+          select: { inventory: true },
+        })) as Record<string, unknown>
+
+        const inventory = Number(variant.inventory || 0)
+        if (!Number.isFinite(inventory) || inventory < quantity) {
+          throw new OutOfStockError()
+        }
+      } catch (error) {
+        if (error instanceof OutOfStockError) throw error
+        throw new OutOfStockError()
+      }
+
+      continue
+    }
+
+    if (item.product) {
+      const productID = toStringID(item.product)
+      if (!productID) continue
+
+      try {
+        const product = (await args.payload.findByID({
+          collection: 'products' as any,
+          id: productID,
+          depth: 0,
+          select: { inventory: true },
+        })) as Record<string, unknown>
+
+        const inventory = Number(product.inventory || 0)
+        if (!Number.isFinite(inventory) || inventory < quantity) {
+          throw new OutOfStockError()
+        }
+      } catch (error) {
+        if (error instanceof OutOfStockError) throw error
+        throw new OutOfStockError()
+      }
+    }
+  }
+}
+
 const decrementInventoryForItems = async (args: {
   items: FlatCartItem[]
   payload: Parameters<NonNullable<Endpoint['handler']>>[0]['payload']
+  req: Parameters<NonNullable<Endpoint['handler']>>[0]
 }) => {
   for (const item of args.items) {
     const quantity = Number(item.quantity || 0)
@@ -108,6 +183,7 @@ const decrementInventoryForItems = async (args: {
       await args.payload.db.updateOne({
         collection: 'variants',
         id: variantID,
+        req: args.req,
         data: {
           inventory: {
             $inc: quantity * -1,
@@ -125,6 +201,7 @@ const decrementInventoryForItems = async (args: {
       await args.payload.db.updateOne({
         collection: 'products',
         id: productID,
+        req: args.req,
         data: {
           inventory: {
             $inc: quantity * -1,
@@ -215,11 +292,16 @@ const createOrderFromPaymentIntent = async (args: {
     throw new Error('Cart items snapshot not found or invalid in the PaymentIntent metadata')
   }
 
+  await ensureInventoryAvailable({
+    payload: args.payload,
+    items: cartItemsSnapshot,
+  })
+
   const shippingAddress =
     safeJSONParse<Record<string, unknown>>(args.paymentIntent.metadata.shippingAddress) ||
     args.transaction.billingAddress
 
-  const order = await args.payload.create({
+  const order = (await args.payload.create({
     collection: args.ordersSlug as any,
     data: {
       amount: args.paymentIntent.amount,
@@ -234,16 +316,19 @@ const createOrderFromPaymentIntent = async (args: {
       fiscalSnapshot: args.transaction.fiscalSnapshot,
       paymentStatus: 'paid',
       paymentMethodLabel: 'stripe_card',
+      stripePaymentIntentID: args.paymentIntent.id,
       stripeTaxCalculationID:
         args.paymentIntent.metadata.tax_calculation_id || args.paymentIntent.metadata.taxCalculationID,
       stripeTaxTransactionID: args.transaction.stripeTaxTransactionID,
     },
-  })
+    req: args.req,
+  })) as OrderDoc
 
   if (cartID) {
     await args.payload.update({
       collection: args.cartsSlug as any,
       id: cartID,
+      req: args.req,
       data: {
         purchasedAt: new Date().toISOString(),
       },
@@ -252,17 +337,16 @@ const createOrderFromPaymentIntent = async (args: {
 
   await decrementInventoryForItems({
     payload: args.payload,
+    req: args.req,
     items: cartItemsSnapshot,
   })
 
-  await args.payload.update({
-    collection: args.transactionsSlug as any,
-    id: args.transaction.id,
-    data: {
-      order: order.id,
-      status: 'succeeded',
-      paymentStatus: 'paid',
-    },
+  await syncTransactionOrderLink({
+    orderID: order.id,
+    payload: args.payload,
+    req: args.req,
+    transaction: args.transaction,
+    transactionsSlug: args.transactionsSlug,
   })
 
   return order
@@ -281,6 +365,30 @@ export const syncStripePaymentIntent = async (args: SyncStripePaymentIntentArgs)
       message: 'Transaction not found for the provided PaymentIntent ID.',
       paymentIntentID: args.paymentIntentID,
       status: 'not_found',
+    }
+  }
+
+  const existingOrderByPaymentIntent = await findOrderByPaymentIntentID({
+    ordersSlug: args.ordersSlug,
+    payload: args.payload,
+    paymentIntentID: args.paymentIntentID,
+  })
+
+  if (existingOrderByPaymentIntent) {
+    await syncTransactionOrderLink({
+      orderID: existingOrderByPaymentIntent.id,
+      payload: args.payload,
+      req: args.req,
+      transaction,
+      transactionsSlug: args.transactionsSlug,
+    })
+
+    return {
+      message: 'Order already finalized.',
+      orderID: toNumericID(existingOrderByPaymentIntent.id),
+      paymentIntentID: args.paymentIntentID,
+      status: 'succeeded',
+      transactionID: toNumericID(transaction.id),
     }
   }
 
@@ -304,6 +412,7 @@ export const syncStripePaymentIntent = async (args: SyncStripePaymentIntentArgs)
       await args.payload.update({
         collection: args.transactionsSlug as any,
         id: transaction.id,
+        req: args.req,
         data: {
           paymentStatus: 'failed',
           status: paymentIntent.status === 'canceled' ? 'cancelled' : 'failed',
@@ -333,39 +442,107 @@ export const syncStripePaymentIntent = async (args: SyncStripePaymentIntentArgs)
     args.customerEmail ||
     (typeof transaction.customerEmail === 'string' ? transaction.customerEmail : undefined)
 
-  const order = await createOrderFromPaymentIntent({
-    cartsSlug: args.cartsSlug,
-    customerEmail,
-    ordersSlug: args.ordersSlug,
-    paymentIntent,
-    payload: args.payload,
-    req: args.req,
-    transaction,
-    transactionsSlug: args.transactionsSlug,
-  })
+  let order: OrderDoc | null = null
+  let reusedExistingOrder = false
+
+  try {
+    order = await createOrderFromPaymentIntent({
+      cartsSlug: args.cartsSlug,
+      customerEmail,
+      ordersSlug: args.ordersSlug,
+      paymentIntent,
+      payload: args.payload,
+      req: args.req,
+      transaction,
+      transactionsSlug: args.transactionsSlug,
+    })
+  } catch (error) {
+    if (error instanceof OutOfStockError) {
+      const concurrentOrder = await findOrderByPaymentIntentID({
+        ordersSlug: args.ordersSlug,
+        payload: args.payload,
+        paymentIntentID: args.paymentIntentID,
+      })
+
+      if (concurrentOrder) {
+        order = concurrentOrder
+        reusedExistingOrder = true
+      } else {
+        await args.payload.update({
+          collection: args.transactionsSlug as any,
+          id: transaction.id,
+          req: args.req,
+          data: {
+            status: 'failed',
+            paymentStatus: 'paid',
+          },
+        })
+
+        return {
+          message: error.message,
+          paymentIntentID: args.paymentIntentID,
+          status: 'failed',
+          transactionID: toNumericID(transaction.id),
+        }
+      }
+    } else if (isLikelyDuplicateKeyError(error, ['stripePaymentIntentID', 'stripe_payment_intent_id'])) {
+      const existingOrder = await findOrderByPaymentIntentID({
+        ordersSlug: args.ordersSlug,
+        payload: args.payload,
+        paymentIntentID: args.paymentIntentID,
+      })
+
+      if (!existingOrder) {
+        throw error
+      }
+
+      order = existingOrder
+      reusedExistingOrder = true
+      await syncTransactionOrderLink({
+        orderID: existingOrder.id,
+        payload: args.payload,
+        req: args.req,
+        transaction,
+        transactionsSlug: args.transactionsSlug,
+      })
+    } else {
+      throw error
+    }
+  }
+
+  if (!order) {
+    return {
+      message: 'Unable to finalize the order.',
+      paymentIntentID: args.paymentIntentID,
+      status: 'failed',
+      transactionID: toNumericID(transaction.id),
+    }
+  }
 
   const orderID = toStringID(order.id)
 
-  try {
-    await notifyOrderPlaced({
-      context: {
-        paymentIntentID: args.paymentIntentID,
-        transactionID: toNumericID(transaction.id),
-      },
-      payload: args.payload as any,
-      order,
-      customerEmail,
-    })
-  } catch (error) {
-    args.payload.logger.warn(
-      {
-        err: error,
-        orderID: order.id,
-        paymentIntentID: args.paymentIntentID,
-        transactionID: transaction.id,
-      },
-      'Order notification failed after sync',
-    )
+  if (!reusedExistingOrder) {
+    try {
+      await notifyOrderPlaced({
+        context: {
+          paymentIntentID: args.paymentIntentID,
+          transactionID: toNumericID(transaction.id),
+        },
+        payload: args.payload as any,
+        order,
+        customerEmail,
+      })
+    } catch (error) {
+      args.payload.logger.warn(
+        {
+          err: error,
+          orderID: order.id,
+          paymentIntentID: args.paymentIntentID,
+          transactionID: transaction.id,
+        },
+        'Order notification failed after sync',
+      )
+    }
   }
 
   try {
@@ -391,13 +568,14 @@ export const syncStripePaymentIntent = async (args: SyncStripePaymentIntentArgs)
       transaction,
     })
 
-    if (stripeTaxTransactionID) {
-      await args.payload.update({
-        collection: args.transactionsSlug as any,
-        id: transaction.id,
-        data: {
-          stripeTaxTransactionID,
-          stripeTaxCalculationID:
+      if (stripeTaxTransactionID) {
+        await args.payload.update({
+          collection: args.transactionsSlug as any,
+          id: transaction.id,
+          req: args.req,
+          data: {
+            stripeTaxTransactionID,
+            stripeTaxCalculationID:
             paymentIntent.metadata.tax_calculation_id || paymentIntent.metadata.taxCalculationID,
           taxContext: {
             ...(transaction.taxContext || {}),
@@ -410,6 +588,7 @@ export const syncStripePaymentIntent = async (args: SyncStripePaymentIntentArgs)
         await args.payload.update({
           collection: args.ordersSlug as any,
           id: orderID,
+          req: args.req,
           data: {
             stripeTaxTransactionID,
             stripeTaxCalculationID:

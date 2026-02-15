@@ -7,6 +7,7 @@ import {
   wasStripeEventProcessed,
 } from '@/lib/stripe/core'
 import { syncStripePaymentIntent } from '@/lib/stripe/sync'
+import { toNumericID, toRelationID } from '@/lib/stripe/utils'
 import type { PaymentAdapter, PaymentAdapterArgs } from '@payloadcms/plugin-ecommerce/types'
 import type { Endpoint, Field } from 'payload'
 import Stripe from 'stripe'
@@ -91,6 +92,17 @@ const defaultFields: GroupFieldsOverride = ({ defaultFields: initialFields }) =>
   return [...initialFields]
 }
 
+const createOutOfStockError = (): Error => {
+  return new Error(
+    JSON.stringify({
+      message: 'Out of stock',
+      cause: {
+        code: 'OutOfStock',
+      },
+    }),
+  )
+}
+
 const buildStripeClient = (args: StripeTaxAdapterArgs): Stripe => {
   return getStripeClient({
     apiVersion: args.apiVersion,
@@ -102,52 +114,6 @@ const buildStripeClient = (args: StripeTaxAdapterArgs): Stripe => {
 const resolveWebhookSecrets = (webhookSecret: StripeTaxAdapterArgs['webhookSecret']): string[] => {
   const values = Array.isArray(webhookSecret) ? webhookSecret : webhookSecret.split(',')
   return values.map((value) => value.trim()).filter(Boolean)
-}
-
-const toStringID = (value: unknown): string | undefined => {
-  if (typeof value === 'string') return value
-  if (typeof value === 'number') return String(value)
-  if (value && typeof value === 'object' && 'id' in value) {
-    const nested = (value as { id?: string | number | null }).id
-    if (typeof nested === 'string') return nested
-    if (typeof nested === 'number') return String(nested)
-  }
-  return undefined
-}
-
-const toRelationID = (value: unknown): string | number | undefined => {
-  if (typeof value === 'string' || typeof value === 'number') return value
-  if (value && typeof value === 'object' && 'id' in value) {
-    const nested = (value as { id?: string | number | null }).id
-    if (typeof nested === 'string' || typeof nested === 'number') return nested
-  }
-  return undefined
-}
-
-const toNumericID = (value: unknown): number | undefined => {
-  if (typeof value === 'number' && Number.isFinite(value)) return value
-  if (typeof value === 'string') {
-    const parsed = Number(value)
-    if (Number.isFinite(parsed)) return parsed
-  }
-  if (value && typeof value === 'object' && 'id' in value) {
-    const nested = (value as { id?: string | number | null }).id
-    if (typeof nested === 'number' && Number.isFinite(nested)) return nested
-    if (typeof nested === 'string') {
-      const parsed = Number(nested)
-      if (Number.isFinite(parsed)) return parsed
-    }
-  }
-  return undefined
-}
-
-const safeJSONParse = <T>(value?: string | null): T | undefined => {
-  if (!value) return undefined
-  try {
-    return JSON.parse(value) as T
-  } catch {
-    return undefined
-  }
 }
 
 const flattenCart = (items: unknown[]): FlatCartItem[] => {
@@ -166,6 +132,56 @@ const flattenCart = (items: unknown[]): FlatCartItem[] => {
       quantity: Number(item.quantity ?? 1),
     }
   })
+}
+
+const ensureCartItemsAreInStock = async (args: {
+  items: unknown[]
+  payload: Parameters<NonNullable<Endpoint['handler']>>[0]['payload']
+}) => {
+  for (const rawItem of args.items) {
+    const item = (rawItem || {}) as Record<string, unknown>
+    const quantity = Number(item.quantity ?? 1)
+    if (!Number.isFinite(quantity) || quantity <= 0) continue
+
+    const variantID = toRelationID(item.variant)
+    if (variantID !== undefined) {
+      try {
+        const variant = (await args.payload.findByID({
+          collection: 'variants' as any,
+          id: variantID as string | number,
+          depth: 0,
+          select: { inventory: true },
+        })) as Record<string, unknown>
+
+        const inventory = Number(variant.inventory || 0)
+        if (!Number.isFinite(inventory) || inventory < quantity) {
+          throw createOutOfStockError()
+        }
+      } catch {
+        throw createOutOfStockError()
+      }
+      continue
+    }
+
+    const productID = toRelationID(item.product)
+    if (productID !== undefined) {
+      try {
+        const product = (await args.payload.findByID({
+          collection: 'products' as any,
+          id: productID as string | number,
+          depth: 0,
+          select: { inventory: true },
+        })) as Record<string, unknown>
+
+        const inventory = Number(product.inventory || 0)
+        if (!Number.isFinite(inventory) || inventory < quantity) {
+          throw createOutOfStockError()
+        }
+      } catch {
+        throw createOutOfStockError()
+      }
+    }
+  }
 }
 
 const findTransactionByPaymentIntentID = async (args: {
@@ -308,170 +324,6 @@ const createTaxDecisionDoc = async (args: {
       taxProviderVersion: '2025-03-31.basil',
     },
   })
-}
-
-const decrementInventoryForItems = async (args: {
-  items: FlatCartItem[]
-  payload: Parameters<NonNullable<Endpoint['handler']>>[0]['payload']
-}) => {
-  for (const item of args.items) {
-    const quantity = Number(item.quantity || 0)
-    if (!quantity || quantity <= 0) continue
-
-    if (item.variant) {
-      const variantID = toStringID(item.variant)
-      if (!variantID) continue
-
-      await args.payload.db.updateOne({
-        collection: 'variants',
-        id: variantID,
-        data: {
-          inventory: {
-            $inc: quantity * -1,
-          },
-        },
-      })
-
-      continue
-    }
-
-    if (item.product) {
-      const productID = toStringID(item.product)
-      if (!productID) continue
-
-      await args.payload.db.updateOne({
-        collection: 'products',
-        id: productID,
-        data: {
-          inventory: {
-            $inc: quantity * -1,
-          },
-        },
-      })
-    }
-  }
-}
-
-const createOrUpdateTaxTransaction = async (args: {
-  payload: Parameters<NonNullable<Endpoint['handler']>>[0]['payload']
-  stripe: Stripe
-  paymentIntent: Stripe.PaymentIntent
-  orderID?: string
-  transaction: Record<string, any>
-}) => {
-  const calculationID =
-    args.paymentIntent.metadata.tax_calculation_id ||
-    args.paymentIntent.metadata.taxCalculationID ||
-    args.transaction.stripeTaxCalculationID ||
-    args.transaction.taxContext?.taxCalculationID
-
-  if (!calculationID) {
-    return undefined
-  }
-
-  if (typeof args.transaction.stripeTaxTransactionID === 'string' && args.transaction.stripeTaxTransactionID) {
-    return args.transaction.stripeTaxTransactionID
-  }
-
-  try {
-    const taxTransaction = await args.stripe.tax.transactions.createFromCalculation({
-      calculation: calculationID,
-      reference: args.paymentIntent.id,
-      metadata: args.orderID ? { order_id: args.orderID } : undefined,
-    })
-
-    return taxTransaction.id
-  } catch (error) {
-    const message = error instanceof Error ? error.message.toLowerCase() : ''
-    if (message.includes('already exists') || message.includes('duplicate')) {
-      args.payload.logger.warn(
-        {
-          paymentIntentID: args.paymentIntent.id,
-          calculationID,
-        },
-        'Stripe tax transaction already exists for this reference, skipping duplicate creation',
-      )
-      return undefined
-    }
-
-    throw error
-  }
-}
-
-const createOrderFromPaymentIntent = async (args: {
-  cartsSlug: string
-  customerEmail?: string
-  ordersSlug: string
-  payload: Parameters<NonNullable<Endpoint['handler']>>[0]['payload']
-  paymentIntent: Stripe.PaymentIntent
-  req: Parameters<NonNullable<Endpoint['handler']>>[0]
-  taxDecisionID?: number
-  transaction: Record<string, any>
-  transactionsSlug: string
-}) => {
-  const cartID =
-    toStringID(args.paymentIntent.metadata.cartID) ||
-    toStringID(args.transaction.cart)
-
-  const cartItemsSnapshot =
-    safeJSONParse<FlatCartItem[]>(args.paymentIntent.metadata.cartItemsSnapshot) ||
-    (Array.isArray(args.transaction.items) ? (args.transaction.items as FlatCartItem[]) : undefined)
-
-  if (!cartItemsSnapshot || !Array.isArray(cartItemsSnapshot) || cartItemsSnapshot.length === 0) {
-    throw new Error('Cart items snapshot not found or invalid in the PaymentIntent metadata')
-  }
-
-  const shippingAddress =
-    safeJSONParse<Record<string, unknown>>(args.paymentIntent.metadata.shippingAddress) ||
-    args.transaction.billingAddress
-
-  const order = await args.payload.create({
-    collection: args.ordersSlug as any,
-    data: {
-      amount: args.paymentIntent.amount,
-      currency: args.paymentIntent.currency.toUpperCase(),
-      ...(args.req.user ? { customer: args.req.user.id } : { customerEmail: args.customerEmail }),
-      items: cartItemsSnapshot,
-      shippingAddress,
-      status: 'processing',
-      transactions: [args.transaction.id],
-      taxDecision: args.taxDecisionID,
-      taxContext: args.transaction.taxContext,
-      fiscalSnapshot: args.transaction.fiscalSnapshot,
-      paymentStatus: 'paid',
-      paymentMethodLabel: 'stripe_card',
-      stripeTaxCalculationID:
-        args.paymentIntent.metadata.tax_calculation_id || args.paymentIntent.metadata.taxCalculationID,
-      stripeTaxTransactionID: args.transaction.stripeTaxTransactionID,
-    },
-  })
-
-  if (cartID) {
-    await args.payload.update({
-      collection: args.cartsSlug as any,
-      id: cartID,
-      data: {
-        purchasedAt: new Date().toISOString(),
-      },
-    })
-  }
-
-  await decrementInventoryForItems({
-    payload: args.payload,
-    items: cartItemsSnapshot,
-  })
-
-  await args.payload.update({
-    collection: args.transactionsSlug as any,
-    id: args.transaction.id,
-    data: {
-      order: order.id,
-      status: 'succeeded',
-      paymentStatus: 'paid',
-    },
-  })
-
-  return order
 }
 
 export const stripeTaxAdapter = (args: StripeTaxAdapterArgs): PaymentAdapter => {
@@ -735,6 +587,11 @@ export const stripeTaxAdapter = (args: StripeTaxAdapterArgs): PaymentAdapter => 
       }
 
       const stripe = buildStripeClient(args)
+
+      await ensureCartItemsAreInStock({
+        items: cart.items as unknown[],
+        payload,
+      })
 
       const taxCalculation = await calculateStripeTaxForCart({
         payload,

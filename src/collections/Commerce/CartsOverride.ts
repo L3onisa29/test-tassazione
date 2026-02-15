@@ -51,6 +51,7 @@ export const cartsCollectionOverride: CollectionOverride = ({ defaultCollection 
                 collection: VARIANTS_SLUG,
                 depth: 0,
                 select: { [priceField]: true },
+                req,
               })
               const price = Number((variant as unknown as Record<string, unknown>)[priceField]) || 0
               const lineTotal = price * qty
@@ -63,6 +64,7 @@ export const cartsCollectionOverride: CollectionOverride = ({ defaultCollection 
                 collection: PRODUCTS_SLUG,
                 depth: 0,
                 select: { [priceField]: true },
+                req,
               })
               const price = Number((product as unknown as Record<string, unknown>)[priceField]) || 0
               const lineTotal = price * qty

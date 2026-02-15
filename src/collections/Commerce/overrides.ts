@@ -2,6 +2,13 @@ import type { CollectionOverride } from '@payloadcms/plugin-ecommerce/types'
 import type { Field } from 'payload'
 
 import { applyManualTaxOverride, logTaxOverrideAudit } from '@/collections/Commerce/orderHooks'
+import {
+  createFiscalSnapshotField,
+  createPaymentStatusField,
+  createStripeTaxFields,
+  createTaxContextField,
+  createTaxDecisionField,
+} from '@/collections/Commerce/taxFields'
 
 type AddressFieldsOverride = (args: { defaultFields: Field[] }) => Field[]
 
@@ -72,17 +79,7 @@ export const ordersCollectionOverride: CollectionOverride = ({ defaultCollection
     },
     fields: [
       ...defaultCollection.fields,
-      {
-        name: 'paymentStatus',
-        type: 'select',
-        defaultValue: 'requires_payment',
-        options: [
-          { label: 'Requires payment', value: 'requires_payment' },
-          { label: 'Paid', value: 'paid' },
-          { label: 'Failed', value: 'failed' },
-          { label: 'Pending bank transfer', value: 'pending_bank_transfer' },
-        ],
-      },
+      createPaymentStatusField(),
       {
         name: 'paymentMethodLabel',
         type: 'select',
@@ -91,62 +88,16 @@ export const ordersCollectionOverride: CollectionOverride = ({ defaultCollection
           { label: 'Bank Transfer', value: 'bank_transfer' },
         ],
       },
+      createTaxDecisionField(),
+      createTaxContextField(),
       {
-        name: 'taxDecision',
-        type: 'relationship',
-        relationTo: 'tax-decisions',
-      },
-      {
-        name: 'taxContext',
-        type: 'group',
-        fields: [
-          { name: 'customerType', type: 'select', options: ['B2B', 'B2C'] },
-          { name: 'taxRegime', type: 'select', options: ['domestic', 'oss', 'reverse_charge', 'export'] },
-          { name: 'customerCountry', type: 'text' },
-          { name: 'shippingCountry', type: 'text' },
-          {
-            name: 'vatValidationStatus',
-            type: 'select',
-            options: ['valid', 'invalid', 'not_checked', 'error'],
-          },
-          { name: 'vatRate', type: 'number' },
-          { name: 'reasonCode', type: 'text' },
-          { name: 'subtotalGross', type: 'number' },
-          { name: 'subtotalNet', type: 'number' },
-          { name: 'shippingGross', type: 'number' },
-          { name: 'shippingNet', type: 'number' },
-          { name: 'taxAmount', type: 'number' },
-          { name: 'total', type: 'number' },
-          { name: 'isReverseCharge', type: 'checkbox' },
-          { name: 'ossRegistrationStatus', type: 'select', options: ['active', 'missing', 'unchecked', 'not_applicable'] },
-          { name: 'classification', type: 'json' },
-          { name: 'taxBehavior', type: 'select', options: ['inclusive', 'exclusive'] },
-          { name: 'taxCalculationID', type: 'text' },
-          { name: 'taxTransactionID', type: 'text' },
-        ],
-      },
-      {
-        name: 'stripeTaxCalculationID',
+        name: 'stripePaymentIntentID',
         type: 'text',
+        index: true,
+        unique: true,
       },
-      {
-        name: 'stripeTaxTransactionID',
-        type: 'text',
-      },
-      {
-        name: 'fiscalSnapshot',
-        type: 'group',
-        fields: [
-          { name: 'customerType', type: 'select', options: ['B2B', 'B2C'] },
-          { name: 'vatValidationStatus', type: 'select', options: ['valid', 'invalid', 'not_checked', 'error'] },
-          { name: 'customerCountry', type: 'text' },
-          { name: 'shippingCountry', type: 'text' },
-          { name: 'vatNumber', type: 'text' },
-          { name: 'fiscalCode', type: 'text' },
-          { name: 'pec', type: 'text' },
-          { name: 'sdiCode', type: 'text' },
-        ],
-      },
+      ...createStripeTaxFields(),
+      createFiscalSnapshotField(),
       {
         name: 'manualTaxOverride',
         type: 'group',
@@ -177,73 +128,11 @@ export const transactionsCollectionOverride: CollectionOverride = ({ defaultColl
     },
     fields: [
       ...defaultCollection.fields,
-      {
-        name: 'paymentStatus',
-        type: 'select',
-        defaultValue: 'requires_payment',
-        options: [
-          { label: 'Requires payment', value: 'requires_payment' },
-          { label: 'Paid', value: 'paid' },
-          { label: 'Failed', value: 'failed' },
-          { label: 'Pending bank transfer', value: 'pending_bank_transfer' },
-        ],
-      },
-      {
-        name: 'taxDecision',
-        type: 'relationship',
-        relationTo: 'tax-decisions',
-      },
-      {
-        name: 'taxContext',
-        type: 'group',
-        fields: [
-          { name: 'customerType', type: 'select', options: ['B2B', 'B2C'] },
-          { name: 'taxRegime', type: 'select', options: ['domestic', 'oss', 'reverse_charge', 'export'] },
-          { name: 'customerCountry', type: 'text' },
-          { name: 'shippingCountry', type: 'text' },
-          {
-            name: 'vatValidationStatus',
-            type: 'select',
-            options: ['valid', 'invalid', 'not_checked', 'error'],
-          },
-          { name: 'vatRate', type: 'number' },
-          { name: 'reasonCode', type: 'text' },
-          { name: 'subtotalGross', type: 'number' },
-          { name: 'subtotalNet', type: 'number' },
-          { name: 'shippingGross', type: 'number' },
-          { name: 'shippingNet', type: 'number' },
-          { name: 'taxAmount', type: 'number' },
-          { name: 'total', type: 'number' },
-          { name: 'isReverseCharge', type: 'checkbox' },
-          { name: 'ossRegistrationStatus', type: 'select', options: ['active', 'missing', 'unchecked', 'not_applicable'] },
-          { name: 'classification', type: 'json' },
-          { name: 'taxBehavior', type: 'select', options: ['inclusive', 'exclusive'] },
-          { name: 'taxCalculationID', type: 'text' },
-          { name: 'taxTransactionID', type: 'text' },
-        ],
-      },
-      {
-        name: 'stripeTaxCalculationID',
-        type: 'text',
-      },
-      {
-        name: 'stripeTaxTransactionID',
-        type: 'text',
-      },
-      {
-        name: 'fiscalSnapshot',
-        type: 'group',
-        fields: [
-          { name: 'customerType', type: 'select', options: ['B2B', 'B2C'] },
-          { name: 'vatValidationStatus', type: 'select', options: ['valid', 'invalid', 'not_checked', 'error'] },
-          { name: 'customerCountry', type: 'text' },
-          { name: 'shippingCountry', type: 'text' },
-          { name: 'vatNumber', type: 'text' },
-          { name: 'fiscalCode', type: 'text' },
-          { name: 'pec', type: 'text' },
-          { name: 'sdiCode', type: 'text' },
-        ],
-      },
+      createPaymentStatusField(),
+      createTaxDecisionField(),
+      createTaxContextField(),
+      ...createStripeTaxFields(),
+      createFiscalSnapshotField(),
     ],
   }
 }

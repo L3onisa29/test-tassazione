@@ -1,10 +1,27 @@
 'use client'
 
-import { Media } from '@/components/Media'
 import { Message } from '@/components/Message'
-import { Price } from '@/components/Price'
+import { AddressFields } from '@/components/checkout/AddressFields'
 import { StripePaymentSection } from '@/components/checkout/StripePaymentSection'
 import { CheckoutAddresses } from '@/components/checkout/CheckoutAddresses'
+import { CartSummary } from '@/components/checkout/CartSummary'
+import {
+  AddressDoc,
+  AddressFieldKey,
+  CustomerProfileDoc,
+  buildOrganizationAddress,
+  getAddressFromDoc,
+  isAddressComplete,
+  isValidEmail,
+  sanitizeAddressForCheckout,
+} from '@/components/checkout/utils/address'
+import {
+  CartTaxFingerprintItem,
+  buildCartTaxFingerprint,
+  buildTaxAddressFingerprint,
+  getVariantID,
+} from '@/components/checkout/utils/fingerprints'
+import { TaxQuote } from '@/components/checkout/utils/pricing'
 import { LoadingSpinner } from '@/components/LoadingSpinner'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -26,309 +43,12 @@ import { AddressItem } from '@/components/addresses/AddressItem'
 const apiKey = `${process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY}`
 const stripe = loadStripe(apiKey)
 
-type TaxQuote = {
-  total: number
-  totalAmount: number
-  netAmount: number
-  taxAmount: number
-  taxRate: number
-  isReverseCharge: boolean
-  taxBehavior: 'exclusive' | 'inclusive'
-  calculationId?: string
-  subtotalGross: number
-  subtotalNet: number
-  shippingGross: number
-  shippingNet: number
-}
-
-const estimateNetFromGross = (grossAmount: number, quote: TaxQuote | null): number => {
-  if (!quote) return grossAmount
-
-  if (quote.subtotalGross > 0 && quote.subtotalNet >= 0) {
-    return Math.round((grossAmount * quote.subtotalNet) / quote.subtotalGross)
-  }
-
-  return Math.round((grossAmount * 100) / 122)
-}
-
-type BillingProfileMainOffice = {
-  addressLine1?: string | null
-  addressLine2?: string | null
-  city?: string | null
-  state?: string | null
-  postalCode?: string | null
-  country?: string | null
-}
-
-type CustomerProfileDoc = {
-  id: number
-  legalName?: string | null
-  customerType?: 'B2B' | 'B2C' | null
-  billingProfile?: {
-    legalName?: string | null
-    companyOffices?: {
-      main?: BillingProfileMainOffice | null
-    } | null
-  } | null
-}
-
-type AddressDoc = Partial<Address> & {
-  id: number
-  isDefault?: boolean | null
-}
-
-type AddressFieldKey =
-  | 'firstName'
-  | 'lastName'
-  | 'company'
-  | 'addressLine1'
-  | 'addressLine2'
-  | 'city'
-  | 'state'
-  | 'postalCode'
-  | 'country'
-  | 'phone'
-
-type TaxRelevantAddress = Pick<
-  Address,
-  'addressLine1' | 'addressLine2' | 'city' | 'state' | 'postalCode' | 'country'
->
-
-type CartTaxFingerprintItem = {
-  id: number | string
-  quantity?: number | null
-  variant?: unknown
-}
-
-const normalizeCountryCode = (value?: string | null): string => (value || '').trim().toUpperCase()
-
-const toNullableText = (value?: string | null): string | undefined => {
-  const normalized = (value || '').trim()
-  return normalized || undefined
-}
-
-const buildOrganizationAddress = (profile?: CustomerProfileDoc | null): Partial<Address> | undefined => {
-  if (!profile) return undefined
-
-  const mainOffice = profile.billingProfile?.companyOffices?.main
-  const companyName = toNullableText(profile.billingProfile?.legalName || profile.legalName)
-  const addressLine1 = toNullableText(mainOffice?.addressLine1)
-  const addressLine2 = toNullableText(mainOffice?.addressLine2)
-  const city = toNullableText(mainOffice?.city)
-  const state = toNullableText(mainOffice?.state)
-  const postalCode = toNullableText(mainOffice?.postalCode)
-  const country = normalizeCountryCode(mainOffice?.country)
-
-  if (!mainOffice && !companyName) return undefined
-
-  return {
-    firstName: companyName,
-    addressLine1,
-    addressLine2,
-    city,
-    state,
-    postalCode,
-    country: (country || undefined) as Address['country'] | undefined,
-  }
-}
-
-const getAddressFromDoc = (doc?: Partial<Address> | null): Partial<Address> => {
-  if (!doc) return {}
-
-  return {
-    title: doc.title,
-    firstName: doc.firstName,
-    lastName: doc.lastName,
-    company: doc.company,
-    addressLine1: doc.addressLine1,
-    addressLine2: doc.addressLine2,
-    city: doc.city,
-    state: doc.state,
-    postalCode: doc.postalCode,
-    country: (normalizeCountryCode(doc.country) || undefined) as Address['country'] | undefined,
-    phone: doc.phone,
-  }
-}
-
-const sanitizeAddressForCheckout = (address: Partial<Address>): Partial<Address> => {
-  return {
-    ...address,
-    country: (normalizeCountryCode(address.country) || undefined) as Address['country'] | undefined,
-  }
-}
-
-const toTaxRelevantAddress = (address: Partial<Address>): Partial<TaxRelevantAddress> => ({
-  addressLine1: toNullableText(address.addressLine1),
-  addressLine2: toNullableText(address.addressLine2),
-  city: toNullableText(address.city),
-  state: toNullableText(address.state),
-  postalCode: toNullableText(address.postalCode),
-  country: (normalizeCountryCode(address.country) || undefined) as Address['country'] | undefined,
-})
-
-const buildTaxAddressFingerprint = (address: Partial<Address>): string =>
-  JSON.stringify(toTaxRelevantAddress(address))
-
-const getVariantID = (variant: unknown): number | string | null => {
-  if (typeof variant === 'object' && variant && 'id' in variant) {
-    const candidate = (variant as { id?: number | string }).id
-    return typeof candidate === 'number' || typeof candidate === 'string' ? candidate : null
-  }
-
-  return typeof variant === 'number' || typeof variant === 'string' ? variant : null
-}
-
-const buildCartTaxFingerprint = (
-  items: CartTaxFingerprintItem[] | undefined,
-  currency: string | undefined,
-): string => {
-  if (!items?.length) return ''
-
-  return JSON.stringify({
-    currency: currency || 'EUR',
-    items: items.map((item) => ({
-      id: item.id,
-      quantity: item.quantity || 0,
-      variantID: getVariantID(item.variant),
-    })),
-  })
-}
-
-const isAddressComplete = (address?: Partial<Address>): boolean => {
-  if (!address) return false
-
-  return Boolean(
-    toNullableText(address.addressLine1) &&
-      toNullableText(address.city) &&
-      toNullableText(address.postalCode) &&
-      normalizeCountryCode(address.country),
-  )
-}
-
-const isValidEmail = (email: string): boolean => /.+@.+\..+/.test((email || '').trim())
-
 const parsePaymentError = (error: Error): { cause?: { code?: string } } | null => {
   try {
     return JSON.parse(error.message) as { cause?: { code?: string } }
   } catch {
     return null
   }
-}
-
-type AddressFieldsProps = {
-  address: Partial<Address>
-  disabled?: boolean
-  heading: string
-  onChange: (field: AddressFieldKey, value: string) => void
-}
-
-const AddressFields: React.FC<AddressFieldsProps> = ({ address, disabled = false, heading, onChange }) => {
-  return (
-    <div className="rounded-lg border p-4">
-      <h3 className="font-medium text-lg mb-4">{heading}</h3>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="space-y-2">
-          <Label htmlFor={`${heading}-firstName`}>First name</Label>
-          <Input
-            id={`${heading}-firstName`}
-            disabled={disabled}
-            value={address.firstName || ''}
-            onChange={(event) => onChange('firstName', event.target.value)}
-          />
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor={`${heading}-lastName`}>Last name</Label>
-          <Input
-            id={`${heading}-lastName`}
-            disabled={disabled}
-            value={address.lastName || ''}
-            onChange={(event) => onChange('lastName', event.target.value)}
-          />
-        </div>
-
-        <div className="space-y-2 md:col-span-2">
-          <Label htmlFor={`${heading}-company`}>Company</Label>
-          <Input
-            id={`${heading}-company`}
-            disabled={disabled}
-            value={address.company || ''}
-            onChange={(event) => onChange('company', event.target.value)}
-          />
-        </div>
-
-        <div className="space-y-2 md:col-span-2">
-          <Label htmlFor={`${heading}-addressLine1`}>Address line 1 *</Label>
-          <Input
-            id={`${heading}-addressLine1`}
-            disabled={disabled}
-            value={address.addressLine1 || ''}
-            onChange={(event) => onChange('addressLine1', event.target.value)}
-          />
-        </div>
-
-        <div className="space-y-2 md:col-span-2">
-          <Label htmlFor={`${heading}-addressLine2`}>Address line 2</Label>
-          <Input
-            id={`${heading}-addressLine2`}
-            disabled={disabled}
-            value={address.addressLine2 || ''}
-            onChange={(event) => onChange('addressLine2', event.target.value)}
-          />
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor={`${heading}-city`}>City *</Label>
-          <Input
-            id={`${heading}-city`}
-            disabled={disabled}
-            value={address.city || ''}
-            onChange={(event) => onChange('city', event.target.value)}
-          />
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor={`${heading}-state`}>State</Label>
-          <Input
-            id={`${heading}-state`}
-            disabled={disabled}
-            value={address.state || ''}
-            onChange={(event) => onChange('state', event.target.value)}
-          />
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor={`${heading}-postalCode`}>Postal code *</Label>
-          <Input
-            id={`${heading}-postalCode`}
-            disabled={disabled}
-            value={address.postalCode || ''}
-            onChange={(event) => onChange('postalCode', event.target.value)}
-          />
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor={`${heading}-country`}>Country (ISO-2) *</Label>
-          <Input
-            id={`${heading}-country`}
-            disabled={disabled}
-            value={address.country || ''}
-            onChange={(event) => onChange('country', normalizeCountryCode(event.target.value))}
-          />
-        </div>
-
-        <div className="space-y-2 md:col-span-2">
-          <Label htmlFor={`${heading}-phone`}>Phone</Label>
-          <Input
-            id={`${heading}-phone`}
-            disabled={disabled}
-            value={address.phone || ''}
-            onChange={(event) => onChange('phone', event.target.value)}
-          />
-        </div>
-      </div>
-    </div>
-  )
 }
 
 export const CheckoutPage: React.FC = () => {
@@ -512,7 +232,7 @@ export const CheckoutPage: React.FC = () => {
     return () => {
       cancelled = true
     }
-  }, [user?.id])
+  }, [user])
 
   const updateBillingField = useCallback((field: AddressFieldKey, value: string) => {
     hasUserEditedAddressesRef.current = true
@@ -579,11 +299,6 @@ export const CheckoutPage: React.FC = () => {
     billingAddress,
     effectiveShippingAddress,
   ])
-
-  const isNoVatPricing = Boolean(
-    taxQuote && taxQuote.taxBehavior === 'exclusive' && Number(taxQuote.taxRate || 0) === 0,
-  )
-  const vatDiscountSubtotal = taxQuote ? Math.max(0, taxQuote.subtotalGross - taxQuote.subtotalNet) : 0
 
   const loadTaxQuote = useCallback(async () => {
     if (!taxQuoteFingerprint || !cart) {
@@ -876,7 +591,7 @@ export const CheckoutPage: React.FC = () => {
     return (
       <div className="prose dark:prose-invert py-12 w-full items-center">
         <p>Your cart is empty.</p>
-        <Link href="/search">Continue shopping?</Link>
+        <Link href="/shop">Continue shopping?</Link>
       </div>
     )
   }
@@ -1084,146 +799,7 @@ export const CheckoutPage: React.FC = () => {
         )}
       </div>
 
-      {!cartIsEmpty && (
-        <div className="basis-full lg:basis-1/3 lg:pl-8 p-8 border-none bg-primary/5 flex flex-col gap-8 rounded-lg">
-          <h2 className="text-3xl font-medium">Your cart</h2>
-          {cart?.items?.map((item, index) => {
-            if (typeof item.product === 'object' && item.product) {
-              const {
-                product,
-                product: { meta, title, gallery },
-                quantity,
-                variant,
-              } = item
-
-              if (!quantity) return null
-
-              let image = gallery?.[0]?.image || meta?.image
-              let price = product?.priceInEUR || product?.priceInUSD
-
-              const isVariant = Boolean(variant) && typeof variant === 'object'
-
-              if (isVariant) {
-                price = variant?.priceInEUR || variant?.priceInUSD
-
-                const imageVariant = product.gallery?.find((entry: any) => {
-                  if (!entry.variantOption) return false
-                  const variantOptionID =
-                    typeof entry.variantOption === 'object' ? entry.variantOption.id : entry.variantOption
-
-                  const hasMatch = variant?.options?.some((option: any) => {
-                    if (typeof option === 'object') return option.id === variantOptionID
-                    return option === variantOptionID
-                  })
-
-                  return hasMatch
-                })
-
-                if (imageVariant && typeof imageVariant.image !== 'string') {
-                  image = imageVariant.image
-                }
-              }
-
-              return (
-                <div className="flex items-start gap-4" key={index}>
-                  <div className="flex items-stretch justify-stretch h-20 w-20 p-2 rounded-lg border">
-                    <div className="relative w-full h-full">
-                      {image && typeof image !== 'string' && (
-                        <Media className="" fill imgClassName="rounded-lg" resource={image} />
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex grow justify-between items-center">
-                    <div className="flex flex-col gap-1">
-                      <p className="font-medium text-lg">{title}</p>
-                      {variant && typeof variant === 'object' && (
-                        <p className="text-sm font-mono text-primary/50 tracking-widest">
-                          {variant.options
-                            ?.map((option: any) => {
-                              if (typeof option === 'object') return option.label
-                              return null
-                            })
-                            .join(', ')}
-                        </p>
-                      )}
-                      <div>
-                        {'x'}
-                        {quantity}
-                      </div>
-                    </div>
-
-                    {typeof price === 'number' && (
-                      <div className="flex flex-col items-end">
-                        {isNoVatPricing ? (
-                          <>
-                            <span className="text-xs uppercase text-primary/60">List price (VAT incl.)</span>
-                            <Price amount={price} className="text-sm text-primary/70 line-through" />
-                            <span className="text-xs uppercase text-primary/60 mt-1">Charged (no VAT)</span>
-                            <Price amount={estimateNetFromGross(price, taxQuote)} />
-                          </>
-                        ) : (
-                          <Price amount={price} />
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )
-            }
-            return null
-          })}
-
-          <hr />
-
-          {taxQuote ? (
-            <div className="flex flex-col gap-3">
-              {isNoVatPricing ? (
-                <>
-                  <div className="flex justify-between items-center gap-2">
-                    <span className="uppercase text-sm text-primary/70">Subtotal (list, VAT incl.)</span>
-                    <Price amount={taxQuote.subtotalGross} />
-                  </div>
-                  <div className="flex justify-between items-center gap-2">
-                    <span className="uppercase text-sm text-primary/70">
-                      VAT discount
-                      {taxQuote.isReverseCharge ? ' (Reverse charge)' : ' (Export outside EU)'}
-                    </span>
-                    <Price amount={-vatDiscountSubtotal} />
-                  </div>
-                  <div className="flex justify-between items-center gap-2">
-                    <span className="uppercase text-sm text-primary/70">Subtotal charged (no VAT)</span>
-                    <Price amount={taxQuote.subtotalNet} />
-                  </div>
-                </>
-              ) : (
-                <div className="flex justify-between items-center gap-2">
-                  <span className="uppercase text-sm text-primary/70">Subtotal (net)</span>
-                  <Price amount={taxQuote.subtotalNet} />
-                </div>
-              )}
-              <div className="flex justify-between items-center gap-2">
-                <span className="uppercase text-sm text-primary/70">
-                  {taxQuote.isReverseCharge
-                    ? 'VAT 0% (Reverse charge)'
-                    : isNoVatPricing
-                      ? 'VAT 0% (Export outside EU)'
-                    : `VAT (${Number(taxQuote.taxRate || 0).toFixed(2)}%)`}
-                </span>
-                <Price amount={taxQuote.taxAmount} />
-              </div>
-              <div className="flex justify-between items-center gap-2">
-                <span className="uppercase">Total</span>
-                <Price className="text-3xl font-medium" amount={taxQuote.totalAmount} />
-              </div>
-            </div>
-          ) : (
-            <div className="flex justify-between items-center gap-2">
-              <span className="uppercase">Total</span>{' '}
-              <Price className="text-3xl font-medium" amount={cart.subtotal || 0} />
-            </div>
-          )}
-        </div>
-      )}
+      {!cartIsEmpty && <CartSummary cart={cart as any} taxQuote={taxQuote} />}
     </div>
   )
 }

@@ -7,7 +7,7 @@ const dirname = path.dirname(filename)
 
 test.describe('Frontend', () => {
   let page: Page
-  const baseURL = 'http://localhost:3000'
+  const baseURL = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:3030'
   const mediaURL = `${baseURL}/admin/collections/media`
   const adminEmail = 'admin@test.com'
   const adminPassword = 'admin'
@@ -109,8 +109,8 @@ test.describe('Frontend', () => {
     await expect(productInCart).toBeVisible()
   })
 
-  test('can view and sort via search page', async ({ page }) => {
-    await page.goto(`${baseURL}/search`)
+  test('can view and sort via shop page', async ({ page }) => {
+    await page.goto(`${baseURL}/shop`)
 
     const productCard = page.locator(`a[href="/products/test-product"]`)
     await productCard.waitFor({ state: 'visible' })
@@ -122,7 +122,7 @@ test.describe('Frontend', () => {
 
     const priceSort = page.getByText('Price: Low to high')
     await priceSort.click()
-    await expect(page).toHaveURL(/\/search\?sort=priceInUSD/)
+    await expect(page).toHaveURL(/\/shop\?sort=priceInUSD/)
 
     await expect(title).toHaveText('Hoodie')
   })
@@ -336,8 +336,7 @@ test.describe('Frontend', () => {
     await expect(addToCartButton).toBeDisabled()
   })
 
-  // This test fails, it should not let you checkout but it does
-  test.skip('should fail checkout when inventory is 0', async ({ page }) => {
+  test('should fail checkout when inventory is 0', async ({ page }) => {
     await loginFromUI(page, adminEmail, adminPassword)
 
     // update inventory to 1
@@ -362,8 +361,11 @@ test.describe('Frontend', () => {
     await inventoryInput.fill('')
     await saveAndConfirmSuccess(page)
 
-    await checkout(page, testPaymentDetails)
-    const errorMessage = page.locator('text=This product is out of stock')
+    await page.goto(`${baseURL}/checkout`)
+    await fillCheckoutDetails(page)
+    await page.getByRole('button', { name: 'Continue to card payment' }).click()
+
+    const errorMessage = page.locator('text=One or more items in your cart are out of stock.')
     await expect(errorMessage).toBeVisible()
   })
 
@@ -385,8 +387,9 @@ test.describe('Frontend', () => {
     const response = await request.post(`${baseURL}/api/users`, {
       data,
     })
-
-    console.log({ response })
+    if (!response.ok() && response.status() !== 400) {
+      throw new Error(`Unable to seed user ${email}. Status ${response.status()}`)
+    }
 
     const login = await request.post(`${baseURL}/api/users/login`, {
       data: {
@@ -394,38 +397,85 @@ test.describe('Frontend', () => {
         password,
       },
     })
-
-    console.log({ login })
+    if (!login.ok()) {
+      throw new Error(`Unable to login seeded user ${email}. Status ${login.status()}`)
+    }
   }
 
   async function createVariantsAndProducts(page: Page, request: any) {
-    const variantType = await request.post(`${baseURL}/api/variantTypes`, {
-      data: {
+    const getDocID = (json: any): number | string | undefined => {
+      return json?.doc?.id
+    }
+
+    const getFirstDocID = (json: any): number | string | undefined => {
+      return json?.docs?.[0]?.id
+    }
+
+    const ensureCollectionDoc = async (args: {
+      collection: string
+      createData: Record<string, unknown>
+      whereQuery: string
+      matchKey: string
+    }): Promise<number | string> => {
+      const created = await request.post(`${baseURL}/api/${args.collection}`, {
+        data: args.createData,
+      })
+      const createdJSON = await created.json().catch(() => null)
+      const createdID = getDocID(createdJSON)
+      if (created.ok() && createdID !== undefined) {
+        return createdID
+      }
+
+      const existing = await request.get(
+        `${baseURL}/api/${args.collection}?depth=0&limit=1&${args.whereQuery}`,
+      )
+      const existingJSON = await existing.json().catch(() => null)
+      const existingID = getFirstDocID(existingJSON)
+      if (existing.ok() && existingID !== undefined) {
+        return existingID
+      }
+
+      const fallback = await request.get(`${baseURL}/api/${args.collection}?depth=0&limit=50`)
+      const fallbackJSON = await fallback.json().catch(() => null)
+      const fallbackDocs = Array.isArray(fallbackJSON?.docs) ? fallbackJSON.docs : []
+      const matchValue = args.createData[args.matchKey]
+      const fallbackDoc = fallbackDocs.find((doc: any) => doc?.[args.matchKey] === matchValue)
+      const fallbackID = fallbackDoc?.id
+      if (fallback.ok() && fallbackID !== undefined) {
+        return fallbackID
+      }
+
+      throw new Error(`Unable to ensure ${args.collection} fixture`)
+    }
+
+    const variantTypeID = await ensureCollectionDoc({
+      collection: 'variantTypes',
+      createData: {
         name: 'brand',
         label: 'Brand',
       },
+      whereQuery: 'where[name][equals]=brand',
+      matchKey: 'name',
     })
-
-    const variantTypeID = (await variantType.json()).doc.id
 
     const brands = [
       { label: 'Payload', value: 'payload' },
       { label: 'Figma', value: 'figma' },
     ]
 
-    const [payload, figma] = await Promise.all(
+    const [payloadOptionID, figmaOptionID] = await Promise.all(
       brands.map((option) =>
-        request.post(`${baseURL}/api/variantOptions`, {
-          data: {
+        ensureCollectionDoc({
+          collection: 'variantOptions',
+          createData: {
             ...option,
             variantType: variantTypeID,
           },
+          whereQuery: `where[value][equals]=${option.value}&where[variantType][equals]=${variantTypeID}`,
+          matchKey: 'value',
         }),
       ),
     )
-
-    const payloadVariantID = (await payload.json()).doc.id
-    const figmaVariantID = (await figma.json()).doc.id
 
     await loginFromUI(page, adminEmail, adminPassword)
     await page.goto(`${mediaURL}/create`)
@@ -441,8 +491,9 @@ test.describe('Frontend', () => {
     await expect(page).toHaveURL(/\/admin\/collections\/media\/\d+/)
     const imageID = page.url().split('/').pop()
 
-    const productWithVariants = await request.post(`${baseURL}/api/products`, {
-      data: {
+    const productID = await ensureCollectionDoc({
+      collection: 'products',
+      createData: {
         title: 'Test Product With Variants',
         slug: 'test-product-variants',
         enableVariants: true,
@@ -454,36 +505,51 @@ test.describe('Frontend', () => {
         priceInUSDEnabled: true,
         priceInUSD: 1000,
       },
+      whereQuery: 'where[slug][equals]=test-product-variants',
+      matchKey: 'slug',
     })
 
-    const productID = (await productWithVariants.json()).doc.id
+    const ensureVariant = async (optionID: number | string) => {
+      const created = await request.post(`${baseURL}/api/variants`, {
+        data: {
+          product: productID,
+          variantType: variantTypeID,
+          options: [optionID],
+          priceInUSDEnabled: true,
+          priceInUSD: 1000,
+          inventory: 50,
+          _status: 'published',
+        },
+      })
 
-    const variantPayload = await request.post(`${baseURL}/api/variants`, {
-      data: {
-        product: productID,
-        variantType: variantTypeID,
-        options: [payloadVariantID],
-        priceInUSDEnabled: true,
-        priceInUSD: 1000,
-        inventory: 50,
-        _status: 'published',
-      },
-    })
+      if (created.ok()) return
 
-    const variantFigma = await request.post(`${baseURL}/api/variants`, {
-      data: {
-        product: productID,
-        variantType: variantTypeID,
-        options: [figmaVariantID],
-        priceInUSDEnabled: true,
-        priceInUSD: 1000,
-        inventory: 50,
-        _status: 'published',
-      },
-    })
+      const existing = await request.get(
+        `${baseURL}/api/variants?depth=0&limit=20&where[product][equals]=${productID}`,
+      )
+      const existingJSON = await existing.json().catch(() => null)
+      const docs = Array.isArray(existingJSON?.docs) ? existingJSON.docs : []
+      const hasOption = docs.some((doc: any) => {
+        const options = Array.isArray(doc?.options) ? doc.options : []
+        return options.some((entry: any) => {
+          if (typeof entry === 'object' && entry && 'id' in entry) {
+            return String(entry.id) === String(optionID)
+          }
+          return String(entry) === String(optionID)
+        })
+      })
 
-    const product = await request.post(`${baseURL}/api/products`, {
-      data: {
+      if (!hasOption) {
+        throw new Error('Unable to ensure product variant fixture')
+      }
+    }
+
+    await ensureVariant(payloadOptionID)
+    await ensureVariant(figmaOptionID)
+
+    await ensureCollectionDoc({
+      collection: 'products',
+      createData: {
         title: 'Test Product',
         slug: 'test-product',
         inventory: 100,
@@ -493,10 +559,13 @@ test.describe('Frontend', () => {
         priceInUSDEnabled: true,
         priceInUSD: 1000,
       },
+      whereQuery: 'where[slug][equals]=test-product',
+      matchKey: 'slug',
     })
 
-    const noInventoryProduct = await request.post(`${baseURL}/api/products`, {
-      data: {
+    await ensureCollectionDoc({
+      collection: 'products',
+      createData: {
         title: 'No Inventory Product',
         slug: 'no-inventory-product',
         inventory: 0,
@@ -506,6 +575,8 @@ test.describe('Frontend', () => {
         priceInUSDEnabled: true,
         priceInUSD: 1000,
       },
+      whereQuery: 'where[slug][equals]=no-inventory-product',
+      matchKey: 'slug',
     })
   }
 
@@ -585,14 +656,15 @@ test.describe('Frontend', () => {
   ): Promise<void> {
     await page.goto(`${baseURL}/checkout`)
 
-    if (guestEmail) {
-      const emailInput = page.locator('#checkout-email')
-      await emailInput.fill(guestEmail)
-    }
+    await fillCheckoutDetails(page, guestEmail)
+
+    const continueToPaymentButton = page.getByRole('button', { name: 'Continue to card payment' })
+    await continueToPaymentButton.click()
 
     const { cardNumber, expiryDate, cvc, postcode } = paymentDetails
 
     const stripeIframe = page.frameLocator('iframe[title="Secure payment input frame"]')
+    await expect(stripeIframe.locator('#Field-numberInput')).toBeVisible()
 
     await stripeIframe.locator('#Field-numberInput').fill(cardNumber)
     await stripeIframe.locator('#Field-expiryInput').fill(expiryDate)
@@ -602,8 +674,31 @@ test.describe('Frontend', () => {
     const payNowButton = page.getByRole('button', { name: 'Pay now' })
     await payNowButton.click()
 
-    await page.waitForURL(/\/orders/)
+    await page.waitForURL(/\/orders\//)
     await expect(page).toHaveURL(/\/orders/)
+  }
+
+  async function fillCheckoutDetails(page: Page, guestEmail?: string | null): Promise<void> {
+    const emailInput = page.locator('#checkout-email')
+    const currentEmail = (await emailInput.inputValue()).trim()
+    if (guestEmail) {
+      await emailInput.fill(guestEmail)
+    } else if (!currentEmail) {
+      await emailInput.fill(`checkout-${Date.now()}@test.com`)
+    }
+
+    const fillIfMissing = async (label: string, value: string) => {
+      const input = page.getByLabel(label).first()
+      const currentValue = (await input.inputValue()).trim()
+      if (!currentValue) {
+        await input.fill(value)
+      }
+    }
+
+    await fillIfMissing('Address line 1 *', 'Via Roma 1')
+    await fillIfMissing('City *', 'Rome')
+    await fillIfMissing('Postal code *', '00100')
+    await fillIfMissing('Country (ISO-2) *', 'IT')
   }
 
   async function expectOrderIsDisplayed(page: Page): Promise<void> {

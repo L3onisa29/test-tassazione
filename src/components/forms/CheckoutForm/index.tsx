@@ -62,71 +62,73 @@ const CheckoutFormComponent: React.FC<Props> = ({
       setIsLoading(true)
       setProcessingPayment(true)
 
-      if (stripe && elements) {
-        try {
-          const paymentElement = elements.getElement('payment')
-          if (!paymentElement) {
-            setError('Il modulo di pagamento non è ancora caricato. Attendi qualche secondo e riprova.')
-            setIsLoading(false)
-            setProcessingPayment(false)
-            return
-          }
+      let shouldKeepProcessing = false
 
-          const { error: submitError } = await elements.submit()
-          if (submitError) {
-            setError(submitError.message ?? 'Validation failed')
-            setIsLoading(false)
-            setProcessingPayment(false)
-            return
-          }
+      try {
+        if (!stripe || !elements) {
+          setError('Stripe is not initialized yet. Please retry in a moment.')
+          return
+        }
 
-          const guestQuery = !user && customerEmail ? `?email=${encodeURIComponent(customerEmail)}` : ''
-          const returnUrl = `${process.env.NEXT_PUBLIC_SERVER_URL}/checkout/confirm-order${guestQuery}`
+        const paymentElement = elements.getElement('payment')
+        if (!paymentElement) {
+          setError('Il modulo di pagamento non è ancora caricato. Attendi qualche secondo e riprova.')
+          return
+        }
 
-          const { error: stripeError, paymentIntent } = await stripe.confirmPayment({
-            confirmParams: {
-              return_url: returnUrl,
-              payment_method_data: {
-                billing_details: {
-                  email: customerEmail,
-                  phone: billingAddress?.phone,
-                  address: {
-                    line1: billingAddress?.addressLine1,
-                    line2: billingAddress?.addressLine2,
-                    city: billingAddress?.city,
-                    state: billingAddress?.state,
-                    postal_code: billingAddress?.postalCode,
-                    country: billingAddress?.country,
-                  },
+        const { error: submitError } = await elements.submit()
+        if (submitError) {
+          setError(submitError.message ?? 'Validation failed')
+          return
+        }
+
+        const guestQuery = !user && customerEmail ? `?email=${encodeURIComponent(customerEmail)}` : ''
+        const returnUrl = `${process.env.NEXT_PUBLIC_SERVER_URL}/checkout/confirm-order${guestQuery}`
+
+        const { error: stripeError, paymentIntent } = await stripe.confirmPayment({
+          confirmParams: {
+            return_url: returnUrl,
+            payment_method_data: {
+              billing_details: {
+                email: customerEmail,
+                phone: billingAddress?.phone,
+                address: {
+                  line1: billingAddress?.addressLine1,
+                  line2: billingAddress?.addressLine2,
+                  city: billingAddress?.city,
+                  state: billingAddress?.state,
+                  postal_code: billingAddress?.postalCode,
+                  country: billingAddress?.country,
                 },
               },
             },
-            elements,
-            redirect: 'if_required',
-          })
+          },
+          elements,
+          redirect: 'if_required',
+        })
 
-          if (paymentIntent && paymentIntent.status === 'succeeded') {
-            try {
-              const orderID = await pollOrderConfirmation(paymentIntent.id)
-              const redirectUrl = `/checkout/thank-you?orderID=${orderID}${guestQuery ? `&${guestQuery.slice(1)}` : ''}`
+        if (paymentIntent && paymentIntent.status === 'succeeded') {
+          const orderID = await pollOrderConfirmation(paymentIntent.id)
+          const redirectUrl = `/checkout/thank-you?orderID=${orderID}${guestQuery ? `&${guestQuery.slice(1)}` : ''}`
 
-              clearCart()
-              router.push(redirectUrl)
-            } catch (err) {
-              console.log({ err })
-              const msg = err instanceof Error ? err.message : 'Something went wrong.'
-              setError(`Error while confirming order: ${msg}`)
-              setIsLoading(false)
-            }
-          }
-          if (stripeError?.message) {
-            setError(stripeError.message)
-            setIsLoading(false)
-          }
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Something went wrong.'
-          setError(`Error while submitting payment: ${msg}`)
-          setIsLoading(false)
+          clearCart()
+          shouldKeepProcessing = true
+          router.push(redirectUrl)
+          return
+        }
+
+        if (stripeError?.message) {
+          setError(stripeError.message)
+          return
+        }
+
+        setError('Payment is still pending. Please wait a few seconds and retry.')
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Something went wrong.'
+        setError(`Error while submitting payment: ${msg}`)
+      } finally {
+        setIsLoading(false)
+        if (!shouldKeepProcessing) {
           setProcessingPayment(false)
         }
       }
@@ -143,7 +145,6 @@ const CheckoutFormComponent: React.FC<Props> = ({
       billingAddress?.state,
       billingAddress?.postalCode,
       billingAddress?.country,
-      confirmOrder,
       pollOrderConfirmation,
       clearCart,
       router,
